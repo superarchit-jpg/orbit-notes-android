@@ -23,19 +23,22 @@ export function useSystemAccessibility(){
       void AccessibilityInfo.isReduceMotionEnabled().then(value=>{
         if(request===currentRequest&&event===motionEvent)setReducedMotion(value);
       },()=>{});
-      void usesHigherContrast().then(value=>{
-        if(request===currentRequest)setHigherContrast(value);
-      });
+      void Promise.all([usesHigherContrast(),AccessibilityInfo.isHighTextContrastEnabled().catch(()=>false)])
+        .then(([displayContrast,textContrast])=>{
+          if(request===currentRequest)setHigherContrast(displayContrast||textContrast);
+        });
     };
     const motion=AccessibilityInfo.addEventListener('reduceMotionChanged',value=>{
       motionEvent++;
       setReducedMotion(value);
     });
+    const contrast=AccessibilityInfo.addEventListener('highTextContrastChanged',refresh);
     const activation=AppState.addEventListener('change',state=>{if(state==='active')refresh();});
     refresh();
     return()=>{
       currentRequest++;
       motion.remove();
+      contrast.remove();
       activation.remove();
     };
   },[]);
