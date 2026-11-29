@@ -7,9 +7,9 @@ import {markupToHtml} from './richTextMarkup';
 export type RichEditorAction='bold'|'italic'|'underline'|'bullets'|'numbers'|'clear'|'undo'|'redo';
 export type RichNoteEditorHandle={format:(action:RichEditorAction)=>void};
 export type RichEditorState={bold:boolean;italic:boolean;underline:boolean;bullets:boolean;numbers:boolean;canUndo:boolean;canRedo:boolean};
-type Props={initialText:string;onChangeText:(text:string)=>void;onFormatStateChange?:(state:Partial<RichEditorState>)=>void;onReady:()=>void;textColor:string;backgroundColor:string};
+type Props={initialText:string;onChangeText:(text:string)=>void;onFormatStateChange?:(state:Partial<RichEditorState>)=>void;onReady:()=>void;textColor:string;backgroundColor:string;fontScale:number};
 
-const RichNoteEditor=forwardRef<RichNoteEditorHandle,Props>(function RichNoteEditor({initialText,onChangeText,onFormatStateChange,onReady,textColor,backgroundColor},ref){
+const RichNoteEditor=forwardRef<RichNoteEditorHandle,Props>(function RichNoteEditor({initialText,onChangeText,onFormatStateChange,onReady,textColor,backgroundColor,fontScale},ref){
   const web=useRef<WebView>(null);
   const original=useRef(initialText);
   const callback=useRef(onChangeText);callback.current=onChangeText;
@@ -119,7 +119,7 @@ window.ReactNativeWebView.postMessage(JSON.stringify({type:'ready'}));
   },[]);
   useImperativeHandle(ref,()=>({format(action){web.current?.injectJavaScript(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(JSON.stringify({type:'format',action}))}}));true;`);}}),[]);
   return <View style={{flex:1,minHeight:160,overflow:'hidden',borderRadius:14,backgroundColor}}>
-    <WebView ref={web} source={{html}} style={{flex:1,backgroundColor}} scrollEnabled keyboardDisplayRequiresUserAction={false}
+    <WebView ref={web} source={{html}} style={{flex:1,backgroundColor}} textZoom={Math.round(100*fontScale)} scrollEnabled keyboardDisplayRequiresUserAction={false}
       originWhitelist={['about:blank','data:*']} onShouldStartLoadWithRequest={request=>request.url==='about:blank'||request.url.startsWith('data:')}
       onMessage={event=>{try{const message=JSON.parse(event.nativeEvent.data);if(message.type==='ready')onReady();if(message.type==='change'&&typeof message.text==='string')callback.current(message.text);if(message.type==='formatState'&&message.state)stateCallback.current?.(message.state);if(message.type==='historyState')stateCallback.current?.({canUndo:!!message.canUndo,canRedo:!!message.canRedo});}catch{}}}
       javaScriptEnabled domStorageEnabled={false} allowFileAccess={false} setSupportMultipleWindows={false}

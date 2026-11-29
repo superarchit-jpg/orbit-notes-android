@@ -2,6 +2,7 @@ import React from 'react';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import { Modal, Platform } from 'react-native';
 import type { ModalProps, ViewProps } from 'react-native';
+import { useOrbitAccessibility } from './orbitAccessibility';
 
 const OrbitStatusBarView = Platform.OS === 'android' && requireOptionalNativeModule('OrbitStatusBar')
   ? requireNativeView<ViewProps & { darkIcons: boolean }>('OrbitStatusBar')
@@ -12,8 +13,9 @@ export default function OrbitModal({
   darkIcons,
   ...props
 }: ModalProps & { darkIcons: boolean }) {
+  const {reducedMotion}=useOrbitAccessibility();
   return (
-    <Modal {...props}>
+    <Modal {...props} animationType={reducedMotion?'none':props.animationType}>
       {OrbitStatusBarView && (
         <OrbitStatusBarView
           darkIcons={darkIcons}

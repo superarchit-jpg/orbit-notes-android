@@ -1,10 +1,13 @@
 /** Settings redesign: UI isolated from stored SQLite data and secure credential material. */
 import React,{useEffect,useRef,useState} from 'react';
-import {Image,Keyboard,Pressable,ScrollView,Switch,Text,TextInput,View} from 'react-native';
+import {Image,Keyboard,Pressable,ScrollView,Switch,Text,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import Svg,{Path,Circle,Rect,G} from 'react-native-svg';
 import type {CredentialKind} from './appLock';
 import OrbitModal from './OrbitModal';
+import {OrbitField,OrbitPressable} from './OrbitControls';
+import {shape,space,touchTarget,type} from './orbitUiTokens';
+import {ICON_PATHS} from './orbitIcons';
 import {APP_INFO_DARK} from './orbitThemeTokens';
 import type {APP_INFO_LIGHT,OrbitPalette} from './orbitThemeTokens';
 
@@ -88,6 +91,7 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
  const [page,setPage]=useState<Page>('home');
  const palette=page==='about'?appInfoPalette:appPalette;
  const [credentialModal,setCredentialModal]=useState<CredentialKind|null>(null);
+ const [chooseUnlockMethod,setChooseUnlockMethod]=useState(false);
  const [stage,setStage]=useState<Stage>('new');
  const [oldValue,setOldValue]=useState('');
  const [newValue,setNewValue]=useState('');
@@ -103,9 +107,9 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
  const autoPromptedSession=useRef(-1);
  const newSession=()=>{verificationSession.current+=1;autoPromptedSession.current=-1;};
  const dismissCredential=()=>{if(busy||biometricInFlight.current)return;newSession();setCredentialModal(null);setMessage('');Keyboard.dismiss();};
- const goBack=()=>{if(credentialModal){dismissCredential();return;}if(page!=='home'){setPage('home');setMessage('');return;}onClose();};
- useEffect(()=>{registerBack(goBack);},[page,credentialModal]);
- const openCredential=(kind:CredentialKind)=>{newSession();setSecurityAction('change');setCredentialModal(kind);setStage(configured?'verify':'new');setOldValue('');setNewValue('');setConfirmValue('');setShowSecret(false);setMessage('');};
+ const goBack=()=>{if(credentialModal){dismissCredential();return;}if(chooseUnlockMethod){setChooseUnlockMethod(false);return;}if(page!=='home'){setPage('home');setMessage('');return;}onClose();};
+ useEffect(()=>{registerBack(goBack);},[page,credentialModal,chooseUnlockMethod]);
+ const openCredential=(kind:CredentialKind)=>{setChooseUnlockMethod(false);newSession();setSecurityAction('change');setCredentialModal(kind);setStage(configured?'verify':'new');setOldValue('');setNewValue('');setConfirmValue('');setShowSecret(false);setMessage('');};
  const submit=async()=>{
   if(!credentialModal||busy)return;
   const kind=credentialModal;
@@ -130,6 +134,7 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
   catch(e){setMessage(String(e));}finally{setBusy(false);}
  };
  const requestLockChange=(enabled:boolean)=>{
+  setChooseUnlockMethod(false);
   if(!configured){setPendingFirstSetup(enabled);return;}
   newSession();setSecurityAction('toggle');setRequestedLockState(enabled);setCredentialModal(selectedKind);setStage('verify');setOldValue('');setMessage('');
  };
@@ -159,36 +164,33 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
   autoPromptedSession.current=verificationSession.current;
   void verifyWithBiometrics();
  };
- const text={color:palette.text,fontSize:16};
- const detail={color:palette.muted,fontSize:12};
- const label=(value:string)=><Text style={{color:palette.muted,fontWeight:'600',fontSize:12,letterSpacing:0.4}}>{value}</Text>;
- const divider=<View style={{height:1,backgroundColor:palette.border,opacity:0.6,marginVertical:8}}/>;
- const row=(name:string,icon:string,action:()=>void,sub?:string)=><Pressable accessibilityRole="button" accessibilityLabel={name} onPress={action} style={{flexDirection:'row',alignItems:'center',gap:14,paddingVertical:12,minHeight:57}}>
-   {glyph(icon,palette.muted)}
-   <View style={{flex:1,gap:3}}><Text style={text}>{name}</Text>{sub!==undefined&&<Text style={detail}>{sub}</Text>}</View>
+ const text={...type.body,color:palette.text};
+ const detail={...type.supporting,color:palette.muted};
+ const divider=<View style={{height:1,backgroundColor:palette.border,opacity:0.6,marginVertical:space.sm}}/>;
+ const row=(name:string,icon:string,action:()=>void,sub?:string)=><OrbitPressable palette={appPalette} accessibilityRole="button" accessibilityLabel={name} onPress={action}
+   style={{flexDirection:'row',alignItems:'center',gap:space.md,paddingVertical:space.md,minHeight:touchTarget,borderRadius:shape.control}}>
+   <View style={{width:24,alignItems:'center'}}>{glyph(icon,palette.muted)}</View>
+   <View style={{flex:1,gap:space.xs}}><Text style={text}>{name}</Text>{sub!==undefined&&<Text style={detail}>{sub}</Text>}</View>
    {glyph('m9 18 6-6-6-6',palette.muted)}
- </Pressable>;
- const modeButton=(mode:'light'|'dark'|'system',title:string)=><Pressable key={mode} accessibilityRole="button" accessibilityLabel={title+' theme'} accessibilityState={{selected:themeMode===mode}} onPress={()=>onTheme(mode)} style={{flex:1,borderRadius:22,minHeight:43,justifyContent:'center',alignItems:'center',borderWidth:1,borderColor:themeMode===mode?appPalette.tertiary:palette.border,backgroundColor:themeMode===mode?appPalette.tertiary:palette.control}}>
+ </OrbitPressable>;
+ const modeButton=(mode:'light'|'dark'|'system',title:string)=><OrbitPressable palette={appPalette} key={mode} accessibilityRole="button" accessibilityLabel={title+' theme'} accessibilityState={{selected:themeMode===mode}} onPress={()=>onTheme(mode)} style={{flex:1,borderRadius:22,minHeight:touchTarget,justifyContent:'center',alignItems:'center',borderWidth:1,borderColor:themeMode===mode?appPalette.tertiary:palette.border,backgroundColor:themeMode===mode?appPalette.tertiary:palette.control}}>
    <Text style={{fontSize:14,fontWeight:'600',color:themeMode===mode?appPalette.onTertiary:palette.text}}>{title}</Text>
- </Pressable>;
+ </OrbitPressable>;
  const useTertiaryCredentialAction=stage==='confirm'||credentialModal==='pin';
  return <SafeAreaView style={{flex:1,backgroundColor:palette.background}}>
    {page==='about'&&<AppInfoBackdrop dark={appInfoPalette===APP_INFO_DARK}/>}
   <View style={{minHeight:62,paddingHorizontal:16,flexDirection:'row',alignItems:'center',gap:14}}>
    <Pressable accessibilityRole="button" accessibilityLabel={page==='home'?'Back to previous library screen':'Back to Settings'} onPress={goBack} style={{width:44,height:48,justifyContent:'center',alignItems:'center'}}>{glyph('M20 12H4m7-7-7 7 7 7',palette.text)}</Pressable>
-   <Text style={{fontSize:22,fontWeight:'600',color:palette.text}}>{page==='home'?'Settings':page==='appLock'?'App Lock':page==='backup'?'Backup & Restore':'App Info'}</Text>
+   <Text accessibilityRole="header" style={[type.title,{color:palette.text,flexShrink:1}]}>{page==='home'?'Settings':page==='appLock'?'App Lock':page==='backup'?'Backup & Restore':'App Info'}</Text>
   </View>
-  <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={page==='about'?{flexGrow:1,paddingHorizontal:20,paddingVertical:24}:{paddingHorizontal:20,paddingTop:14,paddingBottom:48,gap:12}}>
+  <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={page==='about'?{flexGrow:1,paddingHorizontal:20,paddingVertical:24}:{paddingHorizontal:space.lg,paddingTop:space.md,paddingBottom:48,gap:space.md}}>
    {page==='home'?<>
-    {label('APPEARANCE')}
-    <Text style={[text,{fontWeight:'600'}]}>Theme</Text>
-    <View style={{flexDirection:'row',gap:9,marginBottom:10}}>{modeButton('light','Light')}{modeButton('dark','Dark')}{modeButton('system','System')}</View>
+    <Text accessibilityRole="header" style={[type.section,{color:palette.text}]}>Appearance</Text>
+    <View style={{flexDirection:'row',gap:space.sm,marginBottom:space.md}}>{modeButton('light','Light')}{modeButton('dark','Dark')}{modeButton('system','System')}</View>
     {divider}
-    {label('PRIVACY & SECURITY')}
-    {row('App Lock','M6 10V8a6 6 0 0 1 12 0v2M5 10h14v11H5z',()=>{setPage('appLock');setMessage('');},lockEnabled?'On':'Off')}
-    {row('Backup & Restore','M4 4h16v16H4zM8 8h8M8 12h8M8 16h5',()=>setPage('backup'))}
+    {row('App Lock','M6 10V8a6 6 0 0 1 12 0v2M5 10h14v11H5z',()=>{setPage('appLock');setMessage('');},'PIN, password and biometrics')}
+    {row('Backup & Restore','M4 4h16v16H4zM8 8h8M8 12h8M8 16h5',()=>setPage('backup'),'Encrypted files on this device')}
     {divider}
-    {label('ABOUT')}
     {row('App Info','M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 11v6m0-10h.01',()=>setPage('about'))}
    </>:page==='appLock'?<>
     <View style={{flexDirection:'row',alignItems:'center',minHeight:52,justifyContent:'space-between'}}>
@@ -199,27 +201,43 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
     </View>
     {(lockEnabled||pendingFirstSetup)&&<>
      {divider}
-     {(['pin','password'] as const).map(kind=><View key={kind} style={{flexDirection:'row',alignItems:'center',minHeight:56,gap:16}}>
-      <Text style={[text,{flex:1}]}>{kind==='pin'?'PIN':'Password'}</Text>
-      <Pressable accessibilityRole="radio" accessibilityState={{selected:configured&&kind===selectedKind}} accessibilityLabel={kind==='pin'?'Select PIN':'Select Password'} onPress={()=>openCredential(kind)} style={{padding:9}}><Svg width={23} height={23} viewBox="0 0 24 24"><Circle cx={12} cy={12} r={9} stroke={configured&&kind===selectedKind?palette.accent:palette.muted} fill="none" strokeWidth={2}/>{configured&&kind===selectedKind&&<Circle cx={12} cy={12} r={5} fill={palette.accent}/>}</Svg></Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={kind==='pin'?'Configure PIN':'Configure Password'} onPress={()=>openCredential(kind)} style={{padding:9}}>{glyph('m9 18 6-6-6-6',palette.text)}</Pressable>
-     </View>)}
-     {divider}
+     <Pressable accessibilityRole="button" accessibilityLabel="Unlock method" accessibilityState={{expanded:chooseUnlockMethod||!configured}}
+       disabled={!configured} onPress={()=>setChooseUnlockMethod(open=>!open)} style={{minHeight:52,flexDirection:'row',alignItems:'center',gap:14}}>
+      {glyph('M6 10V8a6 6 0 0 1 12 0v2M5 10h14v11H5z',palette.muted)}
+      <View style={{flex:1,gap:space.xs}}>
+       <Text style={text}>Unlock method</Text>
+       <Text style={detail}>{configured?(selectedKind==='pin'?'PIN configured':'Password configured'):'Choose a PIN or password'}</Text>
+      </View>
+      {configured&&glyph(chooseUnlockMethod?'m6 15 6-6 6 6':'m9 18 6-6-6-6',palette.muted)}
+     </Pressable>
+     {(chooseUnlockMethod||!configured)&&(['pin','password'] as const).map(kind=>(
+      <Pressable key={kind} accessibilityRole="button" accessibilityLabel={kind==='pin'?'Configure PIN':'Configure Password'}
+        onPress={()=>openCredential(kind)} style={{flexDirection:'row',alignItems:'center',minHeight:48,paddingHorizontal:12,gap:12}}>
+       <Text style={[text,{flex:1}]}>{kind==='pin'?'PIN':'Password'}</Text>
+       {configured&&kind===selectedKind&&<Text style={{color:palette.accent,fontSize:13}}>Current</Text>}
+       {glyph('m9 18 6-6-6-6',palette.text)}
+      </Pressable>
+     ))}
      {lockEnabled&&<View style={{flexDirection:'row',alignItems:'center',minHeight:58,justifyContent:'space-between'}}>
       <Text style={text}>Biometric Unlock</Text>
       <Switch accessibilityLabel="Biometric Unlock" value={biometric} trackColor={{false:palette.border,true:palette.accent}} thumbColor="#ffffff" onValueChange={async enabled=>{try{await onToggleBiometric(enabled);setMessage('');}catch(e){setMessage(String(e));}}}/>
      </View>}
-     {configured&&<Pressable accessibilityRole="button" accessibilityLabel="Reset security credentials" onPress={requestReset} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:palette.text,fontWeight:'600'}}>Reset</Text></Pressable>}
-     {divider}
      {lockEnabled&&<Pressable accessibilityRole="button" accessibilityLabel="Lock now" onPress={onLockNow} style={{minHeight:52,borderRadius:14,alignItems:'center',justifyContent:'center',backgroundColor:appPalette.tertiary}}>
        <Text style={[text,{color:appPalette.onTertiary,fontWeight:'600'}]}>Lock now</Text>
      </Pressable>}
+     {configured&&<>
+      {divider}
+      <Pressable accessibilityRole="button" accessibilityLabel="Reset security credentials" onPress={requestReset} style={{minHeight:48,flexDirection:'row',gap:14,alignItems:'center'}}>
+       {glyph(ICON_PATHS['🗑'],appPalette.error)}
+       <Text style={{color:appPalette.error,fontWeight:'600'}}>Reset Credentials</Text>
+      </Pressable>
+     </>}
     </>}
     {!!message&&<Text style={{fontSize:13,color:palette.muted}}>{message}</Text>}
    </>:page==='backup'?<>
-    {row('Create Backup','M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4',()=>onBackup('save'))}
+    {row('Create Backup','M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4',()=>onBackup('save'),'Save an encrypted copy of this notebook')}
     {divider}
-    {row('Restore Backup','M12 21V9m-5 5 5-5 5 5M5 7V3h14v4',()=>onBackup('restore'))}
+    {row('Restore Backup','M12 21V9m-5 5 5-5 5 5M5 7V3h14v4',()=>onBackup('restore'),'Replace this notebook from a backup file')}
    </>:<View style={{flex:1,alignItems:'center',justifyContent:'center',paddingHorizontal:20,gap:12}}>
      <Text accessibilityRole="header" style={{fontSize:27,fontWeight:'600',color:palette.text}}>Orbit Notes</Text>
      <Text style={{fontSize:16,color:palette.muted}}>Version {appVersion}</Text>
@@ -231,19 +249,33 @@ export default function OrbitSettings({palette:appPalette,appInfoPalette,themeMo
   <OrbitModal darkIcons={appInfoPalette!==APP_INFO_DARK} visible={credentialModal!==null} transparent animationType="fade" onShow={showBiometricPrompt} onRequestClose={dismissCredential}>
    <View style={{flex:1,justifyContent:'center',paddingHorizontal:24,backgroundColor:'rgba(0,0,0,0.62)'}}>
     <Pressable style={{position:'absolute',top:0,bottom:0,left:0,right:0}} accessibilityLabel="Dismiss credential setup" onPress={dismissCredential}/>
-    <View style={{padding:22,gap:18,borderRadius:26,backgroundColor:palette.surface}}>
-     <Text style={{fontSize:20,fontWeight:'600',color:palette.text}}>{credentialModal==='pin'?'PIN':'Password'}</Text>
+    <View style={{padding:space.xl,gap:space.lg,borderRadius:shape.sheet,backgroundColor:palette.surface}}>
+     <Text accessibilityRole="header" style={{fontSize:20,fontWeight:'600',color:palette.text}}>
+      {stage==='verify'?'Verify your credential':(stage==='confirm'?'Confirm your ':'Set a new ')+(credentialModal==='pin'?'PIN':'password')}
+     </Text>
      <Text style={{color:palette.muted,fontSize:14}}>{stage==='verify'?'Enter the existing '+(selectedKind==='pin'?'PIN.':'password.'):stage==='new'?'Enter a new '+(credentialModal==='pin'?'PIN.':'password.'):'Confirm the new '+(credentialModal==='pin'?'PIN.':'password.')}</Text>
-     <View style={{flexDirection:'row',gap:6,alignItems:'center'}}>
-      <TextInput accessibilityLabel={stage==='verify'?(selectedKind==='pin'?'Existing PIN':'Existing Password'):stage==='new'?(credentialModal==='pin'?'New PIN':'New Password'):(credentialModal==='pin'?'Confirm new PIN':'Confirm new Password')} value={stage==='verify'?oldValue:stage==='new'?newValue:confirmValue}
-       onChangeText={stage==='verify'?setOldValue:stage==='new'?setNewValue:setConfirmValue}
-       secureTextEntry={!showSecret} keyboardType={stage==='verify'?(selectedKind==='pin'?'number-pad':'default'):(credentialModal==='pin'?'number-pad':'default')}
-       autoCapitalize="none" autoCorrect={false} placeholder={stage==='verify'?(selectedKind==='pin'?'Existing PIN':'Existing Password'):stage==='new'?(credentialModal==='pin'?'New PIN':'New Password'):(credentialModal==='pin'?'Confirm PIN':'Confirm Password')}
-       placeholderTextColor={palette.muted} style={{flex:1,minHeight:52,borderWidth:1,borderColor:palette.border,borderRadius:12,paddingHorizontal:12,color:palette.text,backgroundColor:palette.background,fontSize:16}}/>
-      <Pressable accessibilityRole="button" accessibilityLabel={showSecret?'Hide credential':'Show credential'} onPress={()=>setShowSecret(v=>!v)} style={{padding:9}}>{glyph(showSecret?'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6':'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM3 3l18 18',palette.text)}</Pressable>
-     </View>
-     {!!message&&<Text style={{color:appPalette.error,fontSize:13}}>{message}</Text>}
-     <View style={{flexDirection:'row',justifyContent:'flex-end',alignItems:'center',gap:8}}>
+     <OrbitField palette={appPalette}
+      label={stage==='verify'?(selectedKind==='pin'?'Existing PIN':'Existing password')
+        :stage==='new'?(credentialModal==='pin'?'New PIN':'New password')
+        :(credentialModal==='pin'?'Confirm PIN':'Re-enter password')}
+      error={message}
+      input={{
+        value:stage==='verify'?oldValue:stage==='new'?newValue:confirmValue,
+        onChangeText:value=>{
+          if(stage==='verify')setOldValue(value);
+          else if(stage==='new')setNewValue(value);
+          else setConfirmValue(value);
+          setMessage('');
+        },
+        secureTextEntry:!showSecret,autoCapitalize:'none',autoCorrect:false,editable:!busy,
+        keyboardType:(stage==='verify'?selectedKind:credentialModal)==='pin'?'number-pad':'default',
+      }}
+      trailing={<OrbitPressable palette={appPalette} accessibilityRole="button" accessibilityLabel={showSecret?'Hide credential':'Show credential'}
+        onPress={()=>setShowSecret(v=>!v)} style={{width:touchTarget,height:touchTarget,alignItems:'center',justifyContent:'center',borderRadius:shape.control}}>
+        {glyph(showSecret?'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6':'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM3 3l18 18',palette.text)}
+      </OrbitPressable>}
+     />
+     <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',alignItems:'center',gap:space.sm}}>
       {stage==='verify'&&biometric&&<Pressable accessibilityRole="button" accessibilityLabel="Verify with biometrics" onPress={verifyWithBiometrics} disabled={busy} style={{padding:12}}><Text style={{color:palette.text}}>Biometrics</Text></Pressable>}
       <Pressable accessibilityRole="button" accessibilityLabel="Cancel credential change" onPress={dismissCredential} style={{padding:12}}><Text style={{color:palette.text}}>Cancel</Text></Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={stage==='confirm'?'Save credential':'Continue credential setup'} onPress={submit} disabled={busy} style={{padding:12,borderRadius:14,backgroundColor:useTertiaryCredentialAction?appPalette.tertiary:palette.accent,opacity:busy?0.5:1}}><Text style={{color:useTertiaryCredentialAction?appPalette.onTertiary:appPalette.onAccent,fontWeight:'600'}}>{stage==='confirm'?'Save':'Continue'}</Text></Pressable>

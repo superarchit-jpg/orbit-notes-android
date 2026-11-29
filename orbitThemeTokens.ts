@@ -38,5 +38,5 @@ export const LEGACY_DARK={
  accent:'#ADC3F9',canvas:'#11182A',node:'#293751',subnode:'#1B293E',connector:'#7B86A5'
 };
 export function uiRoles(palette:OrbitPalette){
- return {textPrimary:palette.text,textSecondary:palette.muted,surface:palette.surface,outline:palette.border,selectedBackground:palette.accent,selectedForeground:palette.onAccent,error:palette.error,disabledOpacity:0.35};
+ return {textPrimary:palette.text,textSecondary:palette.muted,surface:palette.surface,scrim:'rgba(15,23,42,0.55)',outline:palette.border,selectedBackground:palette.accent,selectedForeground:palette.onAccent,error:palette.error,disabledOpacity:0.35};
 }

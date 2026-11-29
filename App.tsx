@@ -7,15 +7,23 @@ import {AppState,BackHandler,Dimensions,KeyboardAvoidingView,useColorScheme,useW
 import Svg,{Line,Circle,Rect,Path,Text as SvgText} from 'react-native-svg';
 import {SafeAreaProvider,SafeAreaView as InsetSafeAreaView} from 'react-native-safe-area-context';
 import {Gesture,GestureDetector,GestureHandlerRootView} from 'react-native-gesture-handler';
-import Animated,{FadeInLeft,FadeOutLeft,LinearTransition,runOnJS,useAnimatedReaction,useAnimatedStyle,useSharedValue,withTiming} from 'react-native-reanimated';
+import Animated,{cancelAnimation,Easing,runOnJS,useAnimatedReaction,useAnimatedStyle,useSharedValue,withSpring,withTiming} from 'react-native-reanimated';
 import type {SharedValue} from 'react-native-reanimated';
+import OrbitDrawer from './OrbitDrawer';
+import OrbitPopover from './OrbitPopover';
+import {OrbitField,OrbitPressable,OrbitTextInput} from './OrbitControls';
+import {elevation,motion,shape,space,touchTarget,type} from './orbitUiTokens';
+import {confirmReorder} from './orbitInteraction';
+import {OrbitAccessibilityContext,useOrbitAccessibility,useSystemAccessibility} from './orbitAccessibility';
 import {loadSnapshot,saveSnapshot,loadMapPreferences,saveMapPreferences,saveFocusedNote,emptyMapPreferences,normalizeMapPreferences} from './storage';
+import type {LocalSnapshot} from './storage';
 import {radialTree,fitMap,indexChildren,nodeRadius,pointBounds} from './mapGeometry';
-import {hasPin,isPinLockEnabled,setPinLockEnabled,setPin,verifyCredential,credentialKind,removePin,biometricEnabled,setBiometricEnabled,authenticateBiometric} from './appLock';
+import {hasPin,isPinLockEnabled,lockStatus,setPinLockEnabled,setPin,verifyCredential,credentialKind,removePin,biometricEnabled,setBiometricEnabled,authenticateBiometric} from './appLock';
 import {exportPDF,exportMultipleMapsPDF,Note} from './export';
 import {safeExportName,saveExportToAndroid,saveMultiplePDFsToAndroid,ExportFormat} from './localSave';
 import * as FileSystem from 'expo-file-system/legacy';
-import {saveEncryptedBackup,selectBackupFile,decryptSelectedBackup,discardBackupFile} from './backup';
+import {BACKUP_PASSWORD_MIN,BackupKeyUnavailable,canUseBiometricBackup,saveEncryptedBackup,selectBackupFile,decryptSelectedBackup,discardBackupFile} from './backup';
+import type {BackupFile,BackupProtection} from './backup';
 import {TrashBatch,deleteBranches,restoreBatch,restoreArchiveOrder,pruneTrash,splitDeletedMaps} from './trash';
 import {parseRichLine} from './noteFormatting';
 import RichNoteEditor,{RichNoteEditorHandle,RichEditorState} from './RichNoteEditor';
@@ -25,7 +33,7 @@ import type {ModalProps} from 'react-native';
 import appInfo from './app.json';
 import {consumedDeviceScreenOff} from './orbitDeviceLock';
 import {labelIds,addLabel,removeLabel,hasLabel,normalizeLabels} from './labels';
-import {matchesMapQuery} from './librarySearch';
+import {findMapQueryMatch} from './librarySearch';
 import {KEEP_LIGHT_PRESETS,displayKeepColor,swatchKeepColor,keepForeground,keepChipStyle} from './keepTheme';
 
 const SafeAreaView=InsetSafeAreaView;
@@ -50,19 +58,18 @@ const Modal=(props:ModalProps)=>{
   return <OrbitModal {...props} darkIcons={palette===LIGHT}/>;
 };
 const CARD_PALETTE=[...KEEP_LIGHT_PRESETS];
-// Exactly four columns on phone widths: 12 original swatches + two additional rows of four.
-const paletteSwatchSize=Math.min(60,(Math.min(W-48,380)-44-42)/4);
 
-const Button=({label,onPress,primary=false,tertiary=false,danger=false,active=false,disabled=false}:{label:string;onPress:()=>void;primary?:boolean;tertiary?:boolean;danger?:boolean;active?:boolean;disabled?:boolean})=>{
+const Button=({label,onPress,primary=false,tertiary=false,danger=false,active=false,disabled=false,soft=false}:{label:string;onPress:()=>void;primary?:boolean;tertiary?:boolean;danger?:boolean;active?:boolean;disabled?:boolean;soft?:boolean})=>{
   const palette=React.useContext(PaletteContext);
-  const backgroundColor=tertiary?palette.tertiary:primary?palette.accent:active?palette.control:'transparent';
-  const color=tertiary?palette.onTertiary:primary?palette.onAccent:danger?palette.error:active?palette.accent:palette.text;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.button,{backgroundColor,opacity:disabled?0.5:1}]}><Text style={[styles.buttonText,{color}]}>{label==='🗑'?<Svg width={23} height={23} viewBox="0 0 24 24"><Line x1={4} y1={7} x2={20} y2={7} stroke="#dc2626" strokeWidth={1.8}/><Line x1={9} y1={4} x2={15} y2={4} stroke="#dc2626" strokeWidth={1.8}/><Rect x={6} y={7} width={12} height={14} rx={2} stroke="#dc2626" strokeWidth={1.8} fill="none"/><Line x1={10} y1={11} x2={10} y2={17} stroke="#dc2626" strokeWidth={1.5}/><Line x1={14} y1={11} x2={14} y2={17} stroke="#dc2626" strokeWidth={1.5}/></Svg>:label}</Text></Pressable>;
+  const backgroundColor=tertiary?palette.tertiary:primary?palette.accent:soft?palette.tertiarySoft:active?palette.control:'transparent';
+  const color=tertiary?palette.onTertiary:primary?palette.onAccent:danger?palette.error:soft?palette.tertiaryInk:active?palette.accent:palette.text;
+  return <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={[styles.button,{backgroundColor,opacity:disabled?0.5:1,borderWidth:danger?1:0,borderColor:palette.error}]}><Text style={[styles.buttonText,{color}]}>{label==='🗑'?<Svg width={23} height={23} viewBox="0 0 24 24"><Line x1={4} y1={7} x2={20} y2={7} stroke="#dc2626" strokeWidth={1.8}/><Line x1={9} y1={4} x2={15} y2={4} stroke="#dc2626" strokeWidth={1.8}/><Rect x={6} y={7} width={12} height={14} rx={2} stroke="#dc2626" strokeWidth={1.8} fill="none"/><Line x1={10} y1={11} x2={10} y2={17} stroke="#dc2626" strokeWidth={1.5}/><Line x1={14} y1={11} x2={14} y2={17} stroke="#dc2626" strokeWidth={1.5}/></Svg>:label}</Text></OrbitPressable>;
 };
 
 const MaterialIcon=({name,color,fillLabel=false}:{name:string;color:string;fillLabel?:boolean})=>{
   const palette=React.useContext(PaletteContext);
   if(name==='restoreIcon')return <Svg width={25} height={25} viewBox="0 0 24 24"><Path d={ICON_PATHS.restoreIcon} fill={color}/></Svg>;
+  if(name==='showPassword'||name==='hidePassword')return <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={name==='showPassword'?'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6':'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM3 3l18 18'} stroke={color} strokeWidth={2} fill="none"/></Svg>;
   if(name==='format')return <Svg width={25} height={25} viewBox="0 0 24 24"><SvgText x={5} y={17} fontSize={17} fontWeight="bold" fill={color}>A</SvgText><Line x1={4} y1={20} x2={20} y2={20} stroke={color} strokeWidth={2}/></Svg>;
   if(name==='clearFormat')return <Svg width={25} height={25} viewBox="0 0 24 24"><SvgText x={4} y={18} fontSize={18} fontWeight="bold" fill={color}>T</SvgText><Line x1={4} y1={20} x2={21} y2={3} stroke={color} strokeWidth={2.5} strokeLinecap="round"/></Svg>;
   if(['bold','italic','underline'].includes(name))return <Text style={{fontSize:21,color,fontWeight:name==='bold'?'900':'600',fontStyle:name==='italic'?'italic':'normal',textDecorationLine:name==='underline'?'underline':'none'}}>{name==='bold'?'B':name==='italic'?'I':'U'}</Text>;
@@ -82,56 +89,142 @@ const MaterialIcon=({name,color,fillLabel=false}:{name:string;color:string;fillL
   return data?<Svg width={iconSize} height={iconSize} viewBox="0 0 24 24"><Path d={data} fill="none" stroke={color} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round"/></Svg>:<Text style={{fontSize:22,color,fontWeight:'700'}}>{name}</Text>;
 };
 
-const LibraryGestureCard=({children,position,onMeasure,canSwipe,onArchive,canDrag,onSelect,onDragStart,onDragMove,onDrop,onDragCancel,registerRef}:{children:React.ReactNode;position:{top:number;left:number;width:number};onMeasure:(height:number)=>void;canSwipe:boolean;onArchive:()=>void;canDrag:boolean;onSelect:()=>void;onDragStart:()=>void;onDragMove:(x:number,y:number)=>void;onDrop:(dx:number,dy:number)=>void;onDragCancel:()=>void;registerRef:(view:View|null)=>void})=>{
- const dx=useSharedValue(0),dy=useSharedValue(0),dragging=useSharedValue(false);
- const cardWidth=useSharedValue(W);
+const LibraryGestureCard=({children,position,frozen,settleRevision,scrollPosition,dropTarget,onMeasure,canSwipe,onArchive,canDrag,onSelect,onDragStart,onDragMove,onDrop,onDragCancel,registerRef}:{
+ children:React.ReactNode;position:{top:number;left:number;width:number};frozen:boolean;settleRevision:number;scrollPosition:SharedValue<number>;dropTarget:boolean;
+ onMeasure:(height:number)=>void;canSwipe:boolean;onArchive:()=>void;canDrag:boolean;onSelect:()=>void;
+ onDragStart:()=>void;onDragMove:(x:number,y:number)=>void;onDrop:(dx:number,dy:number)=>void;
+ onDragCancel:()=>void;registerRef:(view:View|null)=>void;
+})=>{
+ const palette=React.useContext(PaletteContext);
+ const {reducedMotion}=useOrbitAccessibility();
+ const x=useSharedValue(position.left),y=useSharedValue(position.top);
+ const startX=useSharedValue(position.left),startY=useSharedValue(position.top);
+ const releaseX=useSharedValue(0),releaseY=useSharedValue(0);
+ const startScroll=useSharedValue(0),awaitingDrop=useSharedValue(false);
+ const dragging=useSharedValue(false),dragActivated=useSharedValue(false);
+ const swiping=useSharedValue(false),swipeCommitted=useSharedValue(false);
+ const swipeDistance=useSharedValue(0),cardWidth=useSharedValue(position.width);
  const lastDragX=useSharedValue(0),lastDragY=useSharedValue(0);
- const swipeCommitted=useSharedValue(false);
+
+ const settle=(left:number,top:number)=>{
+   'worklet';
+   const config={damping:33,stiffness:300,overshootClamping:true};
+   if(reducedMotion){
+     x.value=left;
+     y.value=top;
+   }else{
+     x.value=withSpring(left,{...config,velocity:releaseX.value});
+     y.value=withSpring(top,{...config,velocity:releaseY.value});
+   }
+   releaseX.value=0;releaseY.value=0;
+ };
+ useAnimatedReaction(()=>({left:position.left,top:position.top,frozen,settleRevision,reducedMotion,dragging:dragging.value,swiping:swiping.value}),
+   (next,previous)=>{
+     if(!previous)return;
+     const completed=previous.settleRevision!==next.settleRevision;
+     const released=completed&&awaitingDrop.value;
+     if(released)awaitingDrop.value=false;
+     if(next.frozen||next.dragging||next.swiping||awaitingDrop.value||swipeCommitted.value)return;
+     if(released||previous.frozen||previous.dragging||previous.reducedMotion!==next.reducedMotion||previous.left!==next.left||previous.top!==next.top)settle(next.left,next.top);
+   },[position.left,position.top,frozen,settleRevision,reducedMotion]);
+
+ const grab=()=>{
+   'worklet';
+   cancelAnimation(x);cancelAnimation(y);
+   startX.value=x.value;startY.value=y.value;
+ };
  const swipe=Gesture.Pan().enabled(canSwipe).activeOffsetX([-18,18]).failOffsetY([-15,15])
-   .onUpdate(e=>{dx.value=e.translationX;})
-   .onEnd(e=>{
-     if(Math.abs(e.translationX)>cardWidth.value*0.65){swipeCommitted.value=true;dx.value=withTiming(e.translationX>0?W+cardWidth.value:-W-cardWidth.value,{duration:180},finished=>{if(finished)runOnJS(onArchive)();});}
-     else dx.value=withTiming(0,{duration:190});
-   }).onFinalize(()=>{if(!swipeCommitted.value)dx.value=withTiming(0);});
- const dragActivated=useSharedValue(false);
+   .onStart(()=>{swiping.value=true;grab();})
+   .onUpdate(e=>{
+     if(swipeCommitted.value)return;
+     swipeDistance.value=e.translationX;
+     x.value=startX.value+e.translationX;
+   })
+   .onFinalize((e,success)=>{
+     if(!swiping.value||swipeCommitted.value)return;
+     swiping.value=false;
+     if(success&&Math.abs(e.translationX)>cardWidth.value*0.65){
+       swipeCommitted.value=true;
+       if(reducedMotion){runOnJS(onArchive)();return;}
+       x.value=withTiming(position.left+(e.translationX>0?1:-1)*cardWidth.value*2,
+         {duration:motion.archive,easing:Easing.out(Easing.cubic)},finished=>{if(finished)runOnJS(onArchive)();});
+       return;
+     }
+     releaseX.value=success?Math.max(-1700,Math.min(1700,e.velocityX)):0;
+     swipeDistance.value=reducedMotion?0:withTiming(0,{duration:motion.menu});
+     settle(position.left,position.top);
+   });
  const drag=Gesture.Pan().enabled(canDrag).activateAfterLongPress(330)
    .onStart(()=>{dragActivated.value=false;lastDragX.value=0;lastDragY.value=0;})
    .onUpdate(e=>{
-     // A stationary long press selects. The gesture becomes a drag only
-     // after the card moves at least 7% of its own width.
+     if(swipeCommitted.value)return;
      if(!dragActivated.value){
        if(Math.hypot(e.translationX,e.translationY)<cardWidth.value*0.07)return;
-       dragActivated.value=true;dragging.value=true;runOnJS(onDragStart)();
+       grab();
+       startScroll.value=scrollPosition.value;
+       awaitingDrop.value=false;
+       dragActivated.value=true;dragging.value=true;
+       runOnJS(onDragStart)();
+       // The card starts from its rendered position even when a spring was in flight.
+       startX.value-=e.translationX;startY.value-=e.translationY;
      }
-     dx.value=e.translationX;dy.value=e.translationY;
-     if(Math.hypot(e.translationX-lastDragX.value,e.translationY-lastDragY.value)>8){
-       lastDragX.value=e.translationX;lastDragY.value=e.translationY;
-       runOnJS(onDragMove)(e.translationX,e.translationY);
+     x.value=startX.value+e.translationX;y.value=startY.value+e.translationY;
+     const dx=x.value-position.left,dy=y.value-position.top+scrollPosition.value-startScroll.value;
+     if(Math.hypot(dx-lastDragX.value,dy-lastDragY.value)>8){
+       lastDragX.value=dx;lastDragY.value=dy;
+       runOnJS(onDragMove)(dx,dy);
      }
    })
-   .onEnd((e,success)=>{if(success&&dragActivated.value)runOnJS(onDrop)(e.translationX,e.translationY);})
+   .onEnd((e,success)=>{
+     if(!success||!dragActivated.value)return;
+     releaseX.value=Math.max(-1700,Math.min(1700,e.velocityX));
+     releaseY.value=Math.max(-1700,Math.min(1700,e.velocityY));
+     awaitingDrop.value=true;
+     runOnJS(onDrop)(x.value-position.left,y.value-position.top+scrollPosition.value-startScroll.value);
+   })
    .onFinalize((_e,success)=>{
-     if(!success&&dragActivated.value)runOnJS(onDragCancel)();
-     dragActivated.value=false;dragging.value=false;
-     dx.value=withTiming(0,{duration:180});dy.value=withTiming(0,{duration:180});
+     if(!dragActivated.value)return;
+     y.value+=scrollPosition.value-startScroll.value;
+     dragActivated.value=false;
+     dragging.value=false;
+     if(!success){awaitingDrop.value=false;runOnJS(onDragCancel)();settle(position.left,position.top);}
    });
- // A stationary hold selects. Dragging beyond 7% takes precedence and never
- // opens the selection toolbar. Both recognizers share the same touch.
+ // Stationary hold selects. Moving beyond the threshold commits to reordering.
  const hold=Gesture.LongPress().enabled(canDrag).minDuration(480).maxDistance(8)
-   .onStart(()=>{if(!dragActivated.value)runOnJS(onSelect)();});
+   .onStart(()=>{if(!dragActivated.value&&!swipeCommitted.value)runOnJS(onSelect)();});
  const gesture=Gesture.Race(Gesture.Simultaneous(drag,hold),swipe);
- const animated=useAnimatedStyle(()=>({
-   transform:[{translateX:dx.value},{translateY:dy.value},{scale:dragging.value?1.035:1}],
-   opacity:dragging.value?0.9:Math.max(0.16,1-Math.abs(dx.value)/(W*1.1))
- }));
- const stackStyle=useAnimatedStyle(()=>({zIndex:dragging.value?100:0,elevation:dragging.value?12:0}));
- return <Animated.View layout={LinearTransition.duration(480)} ref={registerRef} collapsable={false} style={[{position:'absolute',top:position.top,left:position.left,width:position.width},stackStyle]} onLayout={e=>{cardWidth.value=e.nativeEvent.layout.width;onMeasure(e.nativeEvent.layout.height);}}><GestureDetector gesture={gesture}><Animated.View style={animated}>{children}</Animated.View></GestureDetector></Animated.View>;
+ const animated=useAnimatedStyle(()=>({transform:[
+   {translateX:x.value-position.left},
+   {translateY:y.value-position.top+(dragging.value?scrollPosition.value-startScroll.value:0)},
+ ]}));
+ const stackStyle=useAnimatedStyle(()=>({zIndex:dragging.value?100:0,elevation:dragging.value?elevation.menu:0}));
+ const archiveHint=useAnimatedStyle(()=>({opacity:Math.min(1,Math.abs(swipeDistance.value)/28),
+   justifyContent:swipeDistance.value<0?'flex-end':'flex-start'}));
+ return <Animated.View ref={registerRef} collapsable={false} style={[{position:'absolute',top:position.top,left:position.left,width:position.width},stackStyle]}
+   onLayout={e=>{cardWidth.value=e.nativeEvent.layout.width;onMeasure(e.nativeEvent.layout.height);}}>
+   <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants"
+     style={[StyleSheet.absoluteFillObject,styles.archiveHint,{backgroundColor:palette.selection},archiveHint]}>
+     <MaterialIcon name="archive" color={palette.accent}/>
+     <Text style={[type.supporting,{color:palette.text}]}>Archive</Text>
+   </Animated.View>
+   <GestureDetector gesture={gesture}><Animated.View style={animated}>
+     {children}
+     {dropTarget&&<View pointerEvents="none" style={[StyleSheet.absoluteFillObject,styles.dropOutline,{borderColor:palette.accent}]}/>}
+   </Animated.View></GestureDetector>
+ </Animated.View>;
 };
 const SwipeUndoNotice=({message,onUndo,onDismiss,bottom=90}:{message:string;onUndo:()=>void;onDismiss:()=>void;bottom?:number})=>{
+ const {reducedMotion}=useOrbitAccessibility();
  const shift=useSharedValue(0);
+ const committed=useSharedValue(false);
  const pan=Gesture.Pan().activeOffsetX([-12,12]).failOffsetY([-18,18]).onUpdate(e=>{shift.value=e.translationX;})
-   .onEnd(e=>{if(Math.abs(e.translationX)>90)shift.value=withTiming(e.translationX>0?W+50:-W-50,{duration:190},finished=>{if(finished)runOnJS(onDismiss)();});else shift.value=withTiming(0,{duration:180});})
-   .onFinalize(()=>{if(Math.abs(shift.value)<90)shift.value=withTiming(0);});
+   .onEnd(e=>{
+     if(Math.abs(e.translationX)<=90)return;
+     committed.value=true;
+     if(reducedMotion)runOnJS(onDismiss)();
+     else shift.value=withTiming(e.translationX>0?W+50:-W-50,{duration:190},finished=>{if(finished)runOnJS(onDismiss)();});
+   })
+   .onFinalize(()=>{if(!committed.value)shift.value=reducedMotion?0:withTiming(0,{duration:180});});
  const style=useAnimatedStyle(()=>({transform:[{translateX:shift.value}],opacity:Math.max(0.12,1-Math.abs(shift.value)/W)}));
  return <GestureDetector gesture={pan}><Animated.View style={[{position:'absolute',bottom,left:16,right:16,zIndex:60,backgroundColor:'#202124',borderRadius:8,padding:12,flexDirection:'row',alignItems:'center',justifyContent:'space-between',elevation:8},style]}>
    <Text style={{color:'#ffffff'}}>{message}</Text>
@@ -144,14 +237,14 @@ const Upright=({angle,children}:{angle:SharedValue<number>;children:React.ReactN
   return <Animated.View style={[{alignItems:'center',justifyContent:'center'},style]}>{children}</Animated.View>;
 };
 
-const IconButton=({label,onPress,danger=false,active=false,disabled=false,accessibilityLabel,capsule,targetWidth=48,color}:{label:string;onPress:()=>void;danger?:boolean;active?:boolean;disabled?:boolean;accessibilityLabel?:string;capsule?:'square'|'circle'|'pill'|'tertiaryCircle';targetWidth?:number;color?:string})=>{
+const IconButton=({label,onPress,danger=false,active=false,disabled=false,accessibilityLabel,capsule,targetWidth=touchTarget,color,controlRef}:{label:string;onPress:()=>void;danger?:boolean;active?:boolean;disabled?:boolean;accessibilityLabel?:string;capsule?:'square'|'circle'|'pill'|'tertiaryCircle';targetWidth?:number;color?:string;controlRef?:React.Ref<View>})=>{
   const palette=React.useContext(PaletteContext);
   const activeFormat=active&&['bold','italic','underline'].includes(label);
   const foreground=color??(capsule==='tertiaryCircle'?palette.onTertiary:danger?palette.error:activeFormat?palette.onAccent:palette.text);
   const icon=<MaterialIcon name={label} color={foreground}/>;
   const circleSize=Math.min(40,targetWidth-8);
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel||label} accessibilityState={{selected:active,disabled}} disabled={disabled} onPress={onPress}
-    style={{opacity:disabled?0.35:1,paddingHorizontal:capsule?0:Math.min(12,Math.max(0,(targetWidth-24)/2)),paddingVertical:capsule?0:10,minWidth:targetWidth,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:16,backgroundColor:capsule?'transparent':activeFormat?palette.accent:active?palette.control:'transparent'}}>
+  return <OrbitPressable ref={controlRef} palette={palette} accessibilityRole="button" accessibilityLabel={accessibilityLabel||label} accessibilityState={{selected:active,disabled}} disabled={disabled} onPress={onPress}
+    style={{opacity:disabled?uiRoles(palette).disabledOpacity:1,paddingHorizontal:capsule?0:Math.min(12,Math.max(0,(targetWidth-24)/2)),paddingVertical:capsule?0:10,minWidth:targetWidth,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:16,backgroundColor:capsule?'transparent':activeFormat?palette.accent:active?palette.control:'transparent'}}>
     {capsule?<View pointerEvents="none" style={{
       width:capsule==='pill'?Math.min(30,circleSize):capsule==='square'||capsule==='tertiaryCircle'?42:circleSize,
       height:capsule==='pill'?46:capsule==='square'||capsule==='tertiaryCircle'?42:circleSize,
@@ -159,27 +252,32 @@ const IconButton=({label,onPress,danger=false,active=false,disabled=false,access
       backgroundColor:capsule==='tertiaryCircle'?palette.tertiary:active?palette.selection:palette.mapControl,
       alignItems:'center',justifyContent:'center',
     }}>{icon}</View>:icon}
-  </Pressable>;
+  </OrbitPressable>;
 };
 
 const ActionRow=({label,icon,onPress,danger=false}:{label:string;icon?:string;onPress:()=>void;danger?:boolean})=>{
   const theme=React.useContext(PaletteContext);
   const foreground=danger?theme.error:theme.text;
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{minHeight:48,flexDirection:'row',alignItems:'center',gap:14,paddingHorizontal:11,borderRadius:12}}>
-    {icon&&<MaterialIcon name={icon} color={foreground}/>}
-    <Text style={{fontSize:16,color:foreground,flex:1}}>{label}</Text>
-  </Pressable>;
+  return <OrbitPressable palette={theme} accessibilityRole="menuitem" accessibilityLabel={label} onPress={onPress} style={styles.actionRow}>
+    {icon&&<View style={styles.iconSlot}><MaterialIcon name={icon} color={foreground}/></View>}
+    <Text style={[type.body,{color:foreground,flex:1}]}>{label}</Text>
+  </OrbitPressable>;
 };
 
 const useMapCamera=()=>{
   const tx=useSharedValue(0),ty=useSharedValue(0),scale=useSharedValue(1),rotation=useSharedValue(0);
   const startX=useSharedValue(0),startY=useSharedValue(0),startScale=useSharedValue(1),startRotation=useSharedValue(0);
-  return {tx,ty,scale,rotation,startX,startY,startScale,startRotation};
+  const panSingle=useSharedValue(true);
+  const pinchAnchor=useSharedValue<{x:number;y:number;focalX:number;focalY:number}|null>(null);
+  return {tx,ty,scale,rotation,startX,startY,startScale,startRotation,panSingle,pinchAnchor};
 };
 
 const emptyEditorFormats:RichEditorState={bold:false,italic:false,underline:false,bullets:false,numbers:false,canUndo:false,canRedo:false};
 
 export default function App(){
+const accessibility=useSystemAccessibility();
+const {reducedMotion,higherContrast}=accessibility;
+const animateMap=(target:number,duration?:number)=>reducedMotion?target:withTiming(target,duration===undefined?undefined:{duration});
 const [notes,setNotes]=useState<Note[]>(initial),[folders,setFolders]=useState<Folder[]>([]),[focused,setFocused]=useState('root'),[menu,setMenu]=useState(true),[reader,setReader]=useState<string|null>(null),[editing,setEditing]=useState(false),[title,setTitle]=useState(''),[body,setBody]=useState(''),[folderName,setFolderName]=useState(''),[creatingFolder,setCreatingFolder]=useState(false),[selected,setSelected]=useState<string[]>([]),[folderFilter,setFolderFilter]=useState<string|null>(null),[loaded,setLoaded]=useState(false),[storageError,setStorageError]=useState<string|null>(null),[trash,setTrash]=useState<TrashBatch[]>([]),[showTrash,setShowTrash]=useState(false);
 
 const [mapPrefs,setMapPrefs]=useState(emptyMapPreferences);
@@ -201,9 +299,12 @@ const resetEditor=()=>{
 };
 const [colorTarget,setColorTarget]=useState<'cards'|'note'|'node'|null>(null);
 const deviceTheme=useColorScheme();
-const {width:windowWidth,fontScale}=useWindowDimensions();
+const {width:windowWidth,height:windowHeight,fontScale}=useWindowDimensions();
+// Four columns still fit when Android changes the available width.
+const paletteSwatchSize=Math.max(24,Math.min(60,(Math.min(windowWidth-48,380)-44-42)/4));
 const zoomLabelWidth=Math.max(44,Math.ceil(36*fontScale));
-const mapControlWidth=Math.min(48,Math.floor((windowWidth-12-zoomLabelWidth)/6));
+const wrapMapControls=windowWidth<6*touchTarget+zoomLabelWidth+space.md&&fontScale>1.2;
+const mapControlWidth=wrapMapControls?touchTarget:Math.min(touchTarget,Math.floor((windowWidth-space.md-zoomLabelWidth)/6));
 const effectiveTheme=mapPrefs.themeMode==='system'?(deviceTheme==='dark'?'dark':'light'):mapPrefs.theme;
 const palette=effectiveTheme==='dark'?DARK:LIGHT;
 const statusBarStyle=effectiveTheme==='dark'?'light-content':'dark-content';
@@ -242,7 +343,14 @@ const mapFocus=deletedPreview?.focused??focused;
 const notebookChildren=useMemo(()=>indexChildren(notes),[notes]);
 const mapChildren=useMemo(()=>mapNotes===notes?notebookChildren:indexChildren(mapNotes),[mapNotes,notes,notebookChildren]);
 const mapNotesById=useMemo(()=>new Map(mapNotes.map(note=>[note.id,note])),[mapNotes]);
-const mapOffsets=deletedPreview?.offsets??mapPrefs.offsets;
+const storedMapOffsets=deletedPreview?.offsets??mapPrefs.offsets;
+const branchScope=deletedPreview?.batch.id??'editable';
+type BranchPreview={scope:string;parentId:string;angle:number};
+const [branchPreview,setBranchPreview]=useState<BranchPreview|null>(null);
+const branchMotion=useRef<(BranchPreview&{frame?:number;coasting?:boolean;persist:(angle:number)=>void})|null>(null);
+const mapOffsets=useMemo(()=>branchPreview?.scope===branchScope
+  ?{...storedMapOffsets,[branchPreview.parentId]:branchPreview.angle}
+  :storedMapOffsets,[storedMapOffsets,branchPreview,branchScope]);
 const mapCollapsed=deletedPreview?.collapsed??mapPrefs.collapsed;
 const showMiniMap=deletedPreview?.showMiniMap??editableMiniMap;
 const showEntireMap=deletedPreview?.showEntireMap??editableEntireMap;
@@ -256,14 +364,28 @@ const [readerTapAt,setReaderTapAt]=useState(0);
 const [librarySearch,setLibrarySearch]=useState('');
 const [librarySearching,setLibrarySearching]=useState(false);
 const librarySearchInput=useRef<TextInput>(null);
+const searchFocusRequested=useRef(false);
+const [labelMenu,setLabelMenu]=useState(false);
+useEffect(()=>{
+  if(!librarySearching||!searchFocusRequested.current)return;
+  searchFocusRequested.current=false;
+  librarySearchInput.current?.focus();
+},[librarySearching]);
 const clearLibrarySearch=()=>setLibrarySearch('');
 const closeLibrarySearch=()=>{
+  searchFocusRequested.current=false;
   clearLibrarySearch();
   setLibrarySearching(false);
   Keyboard.dismiss();
 };
 const [cardMenuId,setCardMenuId]=useState<string|null>(null);
-const [cardMenuPosition,setCardMenuPosition]=useState({top:70,left:12});
+const libraryMenuFrame=useRef<View>(null);
+const mapMenuFrame=useRef<View>(null);
+const mapMenuTrigger=useRef<View>(null);
+const labelMenuTrigger=useRef<View>(null);
+const selectionMenuTrigger=useRef<View>(null);
+const trashMenuTrigger=useRef<View>(null);
+const cardMenuTriggers=useRef<Record<string,View|null>>({});
 const [formatToolbar,setFormatToolbar]=useState(false);
 const [zoomPercent,setZoomPercent]=useState(100);
 const librarySort=mapPrefs.librarySort||'custom';
@@ -275,14 +397,18 @@ const [appDialog,setAppDialog]=useState<{title:string;message?:string;buttons?:D
 const showDialog=(title:string,message?:string,buttons?:DialogAction[])=>setAppDialog({title,message,buttons});
 const renderAppDialog=()=>(
  <Modal visible={!!appDialog} transparent animationType="fade" onRequestClose={()=>setAppDialog(null)}>
-   <View style={{flex:1,justifyContent:'center',padding:24,backgroundColor:'rgba(0,0,0,0.5)'}}>
+   <View style={{flex:1,justifyContent:'center',padding:space.xl,backgroundColor:roles.scrim}}>
      <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close dialog" onPress={()=>setAppDialog(null)}/>
-     <View style={{backgroundColor:palette.surface,borderRadius:28,padding:24,gap:18}}>
-       <Text style={{fontSize:22,fontWeight:'600',color:palette.text}}>{appDialog?.title}</Text>
+     <View style={{backgroundColor:palette.surface,borderRadius:shape.sheet,padding:space.xl,gap:space.lg,
+       borderWidth:higherContrast?2:0,borderColor:palette.text}}>
+       <Text accessibilityRole="header" style={[type.title,{color:palette.text}]}>{appDialog?.title}</Text>
        {!!appDialog?.message&&<Text style={{fontSize:15,lineHeight:23,color:palette.muted}}>{appDialog.message}</Text>}
        <View style={[styles.wrap,{justifyContent:'flex-end'}]}>
          {(appDialog?.buttons?.length?appDialog.buttons:[{text:'OK'}]).map((action,index)=>(
-           <Pressable key={index} accessibilityRole="button" accessibilityLabel={action.text} onPress={()=>{setAppDialog(null);action.onPress?.();}} style={{paddingHorizontal:12,paddingVertical:12}}><Text style={{color:action.style==='destructive'?roles.error:palette.accent,fontWeight:'600',fontSize:15}}>{action.text}</Text></Pressable>
+           <OrbitPressable palette={palette} key={index} accessibilityRole="button" accessibilityLabel={action.text}
+             onPress={()=>{setAppDialog(null);action.onPress?.();}} style={{padding:space.md,borderRadius:shape.control,minHeight:touchTarget,justifyContent:'center'}}>
+             <Text style={{color:action.style==='destructive'?roles.error:palette.accent,fontWeight:'600',fontSize:15}}>{action.text}</Text>
+           </OrbitPressable>
          ))}
        </View>
      </View>
@@ -294,13 +420,25 @@ const [showArchive,setShowArchive]=useState(false),[selectedTrash,setSelectedTra
 const [editingFolderId,setEditingFolderId]=useState<string|null>(null);
 const [mapMenu,setMapMenu]=useState(false),[selectionMenu,setSelectionMenu]=useState(false),[sidebar,setSidebar]=useState(false),[moveFolderMenu,setMoveFolderMenu]=useState(false),[exportTarget,setExportTarget]=useState<string|null>(null);
 
-const [backupMode,setBackupMode]=useState<'save'|'restore'|null>(null),[backupPassword,setBackupPassword]=useState(''),[backupBusy,setBackupBusy]=useState(false),[backupFile,setBackupFile]=useState<{uri:string;name:string}|null>(null);
+const [backupMode,setBackupMode]=useState<'save'|'restore'|null>(null);
+const [backupPassword,setBackupPassword]=useState('');
+const [backupProtection,setBackupProtection]=useState<BackupProtection>('password');
+const [backupFile,setBackupFile]=useState<BackupFile|null>(null);
+const [reviewedBackup,setReviewedBackup]=useState<LocalSnapshot|null>(null);
+const [backupBusy,setBackupBusy]=useState(false);
+const [backupError,setBackupError]=useState('');
+const [showBackupPassword,setShowBackupPassword]=useState(false);
+const backupOperation=useRef(false);
 const backupPickerRequest=useRef(0);
 const closeBackup=()=>{
   backupPickerRequest.current++;
   setBackupMode(null);
   setBackupFile(null);
   setBackupPassword('');
+  setBackupProtection('password');
+  setReviewedBackup(null);
+  setBackupError('');
+  setShowBackupPassword(false);
 };
 const backupUri=backupFile?.uri;
 useEffect(()=>{
@@ -311,10 +449,14 @@ useEffect(()=>{
 const [exportKind,setExportKind]=useState<ExportFormat|null>(null),[exportName,setExportName]=useState(''),[exportBusy,setExportBusy]=useState(false),[exportSeparate,setExportSeparate]=useState(false);
 
 const editableCamera=useMapCamera(),deletedCamera=useMapCamera();
-const {tx,ty,scale,rotation,startRotation,startX,startY,startScale}=readOnly?deletedCamera:editableCamera;
+const {tx,ty,scale,rotation,startRotation,startX,startY,startScale,panSingle,pinchAnchor}=readOnly?deletedCamera:editableCamera;
 
 const [credentialFallback,setCredentialFallback]=useState(false);
 const [unlockBusy,setUnlockBusy]=useState(false);
+const [lockoutUntil,setLockoutUntil]=useState(0);
+const [lockoutSeconds,setLockoutSeconds]=useState(0);
+const isLockedOut=lockoutUntil>Date.now();
+const remainingLockoutSeconds=lockoutSeconds||Math.max(1,Math.ceil((lockoutUntil-Date.now())/1000));
 const unlocking=useRef(false);
 const settingsBack=useRef<()=>void>(()=>setSettings(false));
 const [storedCredentialType,setStoredCredentialType]=useState<'pin'|'password'>('pin'),[appActive,setAppActive]=useState(AppState.currentState==='active'),[locked,setLocked]=useState(true),[pinConfigured,setPinConfigured]=useState(false),[pinLockEnabled,setPinLockEnabledState]=useState(false),[pinInput,setPinInput]=useState(''),[settings,setSettings]=useState(false),[biometrics,setBiometrics]=useState(false);
@@ -413,6 +555,25 @@ useEffect(()=>{
 },[pinLockEnabled]);
 
 useEffect(()=>{
+  if(!loaded||!locked||!pinLockEnabled||!appActive)return;
+  let active=true;
+  lockStatus().then(status=>{if(active)setLockoutUntil(current=>Math.max(current,status.blockedUntil));}).catch(()=>{});
+  return()=>{active=false;};
+},[loaded,locked,pinLockEnabled,appActive]);
+
+useEffect(()=>{
+  if(!locked||!lockoutUntil)return;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const tick=()=>{
+    const remaining=Math.max(0,Math.ceil((lockoutUntil-Date.now())/1000));
+    setLockoutSeconds(remaining);
+    if(remaining>0)timer=setTimeout(tick,Math.max(1,lockoutUntil-Date.now()-(remaining-1)*1000));
+  };
+  tick();
+  return()=>{if(timer)clearTimeout(timer);};
+},[locked,lockoutUntil]);
+
+useEffect(()=>{
  if(!loaded||!locked||!pinLockEnabled||!biometrics||!appActive||bioPrompted.current||bioPromptInProgress.current)return;
  bioPrompted.current=true;bioPromptInProgress.current=true;
  let cancelled=false;
@@ -420,19 +581,21 @@ useEffect(()=>{
  return()=>{cancelled=true;};
 },[loaded,locked,pinLockEnabled,biometrics,appActive]);
 const unlock=async()=>{
-  if(unlocking.current)return;
+  if(unlocking.current||isLockedOut)return;
   unlocking.current=true;
   setUnlockBusy(true);
   const credential=storedCredentialType==='pin'?'PIN':'password';
   try{
     const result=await verifyCredential(pinInput);
-    if(result.alreadyBlocked){
-      showDialog('Try again later','Too many incorrect '+credential+' attempts.');
+    if(result.blockedUntil>Date.now()){
+      setLockoutUntil(result.blockedUntil);
+      setPinInput('');
+      Keyboard.dismiss();
       return;
     }
     setPinInput('');
-    if(result.ok){setLocked(false);setCredentialFallback(false);}
-    else showDialog('Incorrect '+credential,result.blockedUntil>Date.now()?'Try again in one minute.':'Please try again.');
+    if(result.ok){setLockoutUntil(0);setLocked(false);setCredentialFallback(false);}
+    else showDialog('Incorrect '+credential,'Please try again.');
   }catch(e){
     showDialog('Unlock error',String(e));
   }finally{
@@ -484,9 +647,8 @@ const moveTo=(target:string)=>{
   if(readOnly)updateDeletedPreview(view=>({...view,focused:target}));
   else setFocused(target);
   const angle=rotation.value;
-   tx.value=withTiming(-scale.value*(point.x*Math.cos(angle)-point.y*Math.sin(angle)),{duration:560});
-  ty.value=withTiming(-scale.value*(point.x*Math.sin(angle)+point.y*Math.cos(angle)),{duration:560});
-  
+  tx.value=animateMap(-scale.value*(point.x*Math.cos(angle)-point.y*Math.sin(angle)),560);
+  ty.value=animateMap(-scale.value*(point.x*Math.sin(angle)+point.y*Math.cos(angle)),560);
 };
 
 const openReader=(target:string)=>{
@@ -580,9 +742,11 @@ const undoDeletion=()=>{
   const deletedMaps=splitDeletedMaps([result.batch]);
   if(!result.batch.notes.length||!deletedMaps.length)return;
   const mapCount=ids.length;
-  showDialog('Move to Deleted',`Move ${mapCount} map${mapCount===1?'':'s'} to Deleted? Maps and their descendants can be restored for seven days before permanent removal.`,[
+  showDialog(mapCount===1?'Delete map?':'Delete maps?',mapCount===1
+    ?`"${notes.find(note=>note.id===ids[0])?.title||'Untitled map'}" will be deleted. You can restore it within 7 days.`
+    :`${mapCount} maps will be deleted. You can restore them within 7 days.`,[
     {text:'Cancel',style:'cancel'},
-    {text:'Move',style:'destructive',onPress:()=>{
+    {text:'Delete',style:'destructive',onPress:()=>{
       setNotes(result.remaining);
       setMapPrefs(p=>({...p,archived:p.archived.filter(item=>!result.batch.notes.some(n=>n.id===item))}));
       setTrash(existing=>mapPrefs.trashRetentionAcknowledged?pruneTrash([...deletedMaps,...existing]):[...deletedMaps,...existing]);
@@ -605,10 +769,10 @@ const removeBranch=(target:string)=>{
   const result=deleteBranches(notes,[target]);
   if(!result.batch.notes.length)return;
   const wholeMap=note.parentId==='root';
-  showDialog(wholeMap?'Move map to Deleted?':'Delete branch permanently?',
-    wholeMap?'This map and its descendants can be restored from Deleted for seven days.':'This branch and its descendants will be permanently deleted after five seconds or when Undo is dismissed. They will not appear in Deleted.',[
+  showDialog(wholeMap?'Delete map?':'Delete branch permanently?',
+    wholeMap?`"${note.title||'Untitled map'}" will be deleted. You can restore it within 7 days.`:'This branch and its descendants will be permanently deleted after five seconds or when Undo is dismissed. They will not appear in Deleted.',[
     {text:'Cancel',style:'cancel'},
-    {text:wholeMap?'Move':'Delete',style:'destructive',onPress:()=>{
+    {text:'Delete',style:'destructive',onPress:()=>{
       setNotes(result.remaining);
       setMapPrefs(p=>({...p,archived:p.archived.filter(item=>!result.batch.notes.some(n=>n.id===item))}));
       if(wholeMap){
@@ -669,16 +833,16 @@ const newMap=()=>{
   }]);
   setMenu(false);
   setFocused(newId);
-  tx.value=withTiming(0);
-  ty.value=withTiming(0);
-  scale.value=withTiming(preferredFit*1.1);
+  tx.value=animateMap(0);
+  ty.value=animateMap(0);
+  scale.value=animateMap(preferredFit*1.1);
   beginNew(newId);
 };
 
 const handleLibraryBack=(lockBeforeExit=false)=>{
   if(sidebar){setSidebar(false);return;}
-  if(selectionMenu||moveFolderMenu||sortMenu||trashMenu||cardMenuId){
-    setSelectionMenu(false);setMoveFolderMenu(false);setSortMenu(false);setTrashMenu(false);setCardMenuId(null);
+  if(selectionMenu||moveFolderMenu||sortMenu||trashMenu||cardMenuId||labelMenu){
+    setSelectionMenu(false);setMoveFolderMenu(false);setSortMenu(false);setTrashMenu(false);setCardMenuId(null);setLabelMenu(false);
     return;
   }
   if(selected.length){setSelected([]);return;}
@@ -696,11 +860,13 @@ useEffect(()=>{
     closeMap();return true;
   });
   return()=>sub.remove();
-},[menu,reader,gestureHelp,settings,backupMode,exportKind,labelManager,creatingFolder,sidebar,selectionMenu,moveFolderMenu,sortMenu,trashMenu,cardMenuId,selected,selectedTrash,librarySearching,mapMenu,nodeActions,pinLockEnabled]);
+},[menu,reader,gestureHelp,settings,backupMode,exportKind,labelManager,creatingFolder,sidebar,selectionMenu,moveFolderMenu,sortMenu,trashMenu,cardMenuId,labelMenu,selected,selectedTrash,librarySearching,mapMenu,nodeActions,pinLockEnabled]);
 
 const acknowledgeTrashRetention=()=>{
   const expired=trash.filter(b=>Date.now()-b.deletedAt>=7*86400000).length;
-  showDialog('Activate seven-day retention?',`${expired} deleted batch(es) older than seven days will be permanently removed. Restore important notes first.`,[
+  const message=expired===0?'No maps are due for permanent removal now.'
+    :`${expired} deleted ${expired===1?'map':'maps'} will be permanently removed. Restore important notes first.`;
+  showDialog('Activate seven-day retention?',message,[
     {text:'Not yet',style:'cancel'},
     {text:'Activate and remove expired',style:'destructive',onPress:()=>{
       setTrash(b=>pruneTrash(b));setMapPrefs(p=>({...p,trashRetentionAcknowledged:true}));
@@ -735,45 +901,94 @@ const updateMapCollapsed=(update:(collapsed:Record<string,boolean>)=>Record<stri
   if(readOnly)updateDeletedPreview(view=>({...view,collapsed:update(view.collapsed)}));
   else setMapPrefs(p=>({...p,collapsed:update(p.collapsed)}));
 };
-const updateChildRotation=(parentId:string,delta:number)=>updateMapOffset(parentId,angle=>angle+delta);
- // Release-only settling: unrelated branches never move to make way.
- // A modest flick coasts briefly; holding still yields near-zero velocity.
- const finishChildRotation=(parentId:string,angularVelocity:number)=>{
-   const parent=visible.find(n=>n.note.id===parentId);
-   if(!parent)return;
-   const mapRoot=visible.find(n=>n.level===0)?.note;
-   if(!mapRoot)return;
-   const start=mapOffsets[parentId]||0;
-   const coast=Math.max(-0.34,Math.min(0.34,angularVelocity*0.12));
-   // A flick coasts only in its original direction. Avoid searching for
-   // nearby angles during momentum, which produced visual reversals.
-   // A stationary release must not introduce any extra movement.
-   if(Math.abs(coast)<0.015)return;
-   const distance=coast;
-   const began=Date.now(),duration=280;
-   const animate=()=>{
-     const t=Math.min(1,(Date.now()-began)/duration);
-     const ease=1-Math.pow(1-t,3);
-     const value=start+distance*ease;
-     updateMapOffset(parentId,()=>value);
-     if(t<1)requestAnimationFrame(animate);
-   };
-   requestAnimationFrame(animate);
- };
+// Publish at most one preview per frame. Save the final branch angle once.
+const commitBranchMotion=()=>{
+  const active=branchMotion.current;
+  if(!active)return;
+  if(active.frame!==undefined)cancelAnimationFrame(active.frame);
+  branchMotion.current=null;
+  active.persist(active.angle);
+  setBranchPreview(null);
+};
+const commitChildRotation=(parentId:string)=>{
+  if(branchMotion.current?.parentId===parentId&&branchMotion.current.scope===branchScope)commitBranchMotion();
+};
+const pauseChildRotation=(parentId:string)=>{
+  const active=branchMotion.current;
+  if(!active)return;
+  if(active.parentId!==parentId||active.scope!==branchScope){commitBranchMotion();return;}
+  if(active.frame!==undefined)cancelAnimationFrame(active.frame);
+  active.frame=undefined;
+  active.coasting=false;
+};
+const publishBranchMotion=()=>{
+  const active=branchMotion.current;
+  if(active)setBranchPreview({scope:active.scope,parentId:active.parentId,angle:active.angle});
+};
+const updateChildRotation=(parentId:string,delta:number)=>{
+  if(branchMotion.current?.parentId!==parentId||branchMotion.current?.scope!==branchScope){
+    commitBranchMotion();
+    branchMotion.current={
+      parentId,scope:branchScope,angle:storedMapOffsets[parentId]||0,
+      persist:angle=>updateMapOffset(parentId,()=>angle)
+    };
+  }
+  const active=branchMotion.current;
+  active.angle+=delta;
+  if(active.frame!==undefined)return;
+  active.frame=requestAnimationFrame(()=>{
+    if(branchMotion.current!==active)return;
+    active.frame=undefined;
+    publishBranchMotion();
+  });
+};
+const finishChildRotation=(parentId:string,angularVelocity:number)=>{
+  const active=branchMotion.current;
+  if(!active||active.scope!==branchScope||active.parentId!==parentId)return;
+  pauseChildRotation(parentId);
+  const duration=280;
+  const velocity=Math.max(-2,Math.min(2,angularVelocity));
+  const distance=velocity*duration/2000;
+  if(reducedMotion||Math.abs(distance)<0.015){commitBranchMotion();return;}
+  const start=active.angle,began=Date.now();
+  active.coasting=true;
+  const animate=()=>{
+    if(branchMotion.current!==active)return;
+    const t=Math.min(1,(Date.now()-began)/duration);
+    active.angle=start+distance*(2*t-t*t);
+    if(t===1){commitBranchMotion();return;}
+    publishBranchMotion();
+    active.frame=requestAnimationFrame(animate);
+  };
+  active.frame=requestAnimationFrame(animate);
+};
+useEffect(()=>{commitBranchMotion();},[menu,reader,mapFocus,branchScope,appActive]);
+useEffect(()=>{if(reducedMotion&&branchMotion.current?.coasting)commitBranchMotion();},[reducedMotion]);
+useEffect(()=>()=>{const pending=branchMotion.current;if(pending?.frame!==undefined)cancelAnimationFrame(pending.frame);},[]);
  const pan=Gesture.Pan().minPointers(1)
   .onStart(()=>{
-    startX.value=tx.value;
-    startY.value=ty.value;
+    cancelAnimation(tx);cancelAnimation(ty);
+    startX.value=0;startY.value=0;panSingle.value=true;
   })
   .onUpdate(e=>{
-    tx.value=startX.value+e.translationX;
-    ty.value=startY.value+e.translationY;
+    const dx=e.translationX-startX.value,dy=e.translationY-startY.value;
+    startX.value=e.translationX;startY.value=e.translationY;
+    const single=e.numberOfPointers===1&&!pinchAnchor.value;
+    if(single&&panSingle.value){tx.value+=dx;ty.value+=dy;}
+    panSingle.value=single;
   });
 
-
+ const positionPinchAnchor=()=>{
+  'worklet';
+  const anchor=pinchAnchor.value;
+  if(!anchor)return;
+  const c=Math.cos(rotation.value),s=Math.sin(rotation.value);
+  tx.value=anchor.focalX-scale.value*(anchor.x*c-anchor.y*s);
+  ty.value=anchor.focalY-scale.value*(anchor.x*s+anchor.y*c);
+ };
  const rotate=Gesture.Rotation()
-  .onStart(()=>{startRotation.value=rotation.value;})
-  .onUpdate(e=>{rotation.value=startRotation.value+e.rotation;});
+  .onStart(()=>{cancelAnimation(rotation);startRotation.value=rotation.value;})
+  .onUpdate(e=>{rotation.value=startRotation.value+e.rotation;positionPinchAnchor();});
 
 const animated=useAnimatedStyle(()=>({
   transform:[
@@ -826,21 +1041,28 @@ const preferredFit=useMemo(()=>{const fit=fitMap([{x:-313.5,y:0},{x:313.5,y:0}],
 // Only reset zoom when entering a map, not after a node change.
 const zoomBaseline=preferredFit*1.1;
 const pinch=Gesture.Pinch()
-  .onStart(()=>{
+  .onStart(e=>{
+    if(!Number.isFinite(e.focalX)||!Number.isFinite(e.focalY))return;
+    cancelAnimation(scale);cancelAnimation(tx);cancelAnimation(ty);
     startScale.value=Number.isFinite(scale.value)&&scale.value>0?scale.value:1;
+    const focalX=e.focalX-canvasW/2,focalY=e.focalY-canvasH/2;
+    const x=(focalX-tx.value)/startScale.value,y=(focalY-ty.value)/startScale.value;
+    const c=Math.cos(rotation.value),s=Math.sin(rotation.value);
+    pinchAnchor.value={x:x*c+y*s,y:y*c-x*s,focalX,focalY};
   })
   .onUpdate(e=>{
-    const baseline=zoomBaseline;
-    const factor=Number.isFinite(e.scale)&&e.scale>0?e.scale:1;
-    const next=startScale.value*factor;
-    if(Number.isFinite(next)&&next>0)
-      scale.value=Math.min(baseline*2,Math.max(baseline*0.1,next));
-  });
+    const anchor=pinchAnchor.value;
+    if(!anchor||e.numberOfPointers<2||!Number.isFinite(e.focalX)||!Number.isFinite(e.focalY)||!Number.isFinite(e.scale)||e.scale<=0)return;
+    scale.value=Math.min(zoomBaseline*2,Math.max(zoomBaseline*0.1,startScale.value*e.scale));
+    pinchAnchor.value={...anchor,focalX:e.focalX-canvasW/2,focalY:e.focalY-canvasH/2};
+    positionPinchAnchor();
+  })
+  .onFinalize(()=>{pinchAnchor.value=null;});
 const adjustZoom=(step:number)=>{
   const next=(Math.round(scale.value/zoomBaseline*10)+step)/10;
-  scale.value=withTiming(zoomBaseline*Math.max(0.1,Math.min(2,next)));
+  scale.value=animateMap(zoomBaseline*Math.max(0.1,Math.min(2,next)));
 };
-useEffect(()=>{if(!menu)scale.value=withTiming(zoomBaseline,{duration:300});},[menu]);
+useEffect(()=>{if(!menu)scale.value=animateMap(zoomBaseline,300);},[menu]);
 useAnimatedReaction(
   ()=>Number.isFinite(scale.value)&&Number.isFinite(preferredFit)&&preferredFit>0?Math.round(Math.max(10,Math.min(200,scale.value/zoomBaseline*100))):100,
   (value,previous)=>{if(value!==previous)runOnJS(setZoomPercent)(value);}
@@ -877,24 +1099,24 @@ const toggleEntireMap=()=>{
      setEditableEntireMap(false);
    }
    if(previous){
-     tx.value=withTiming(previous.x);ty.value=withTiming(previous.y);
-     scale.value=withTiming(previous.zoom);rotation.value=withTiming(previous.angle);
+     tx.value=animateMap(previous.x);ty.value=animateMap(previous.y);
+     scale.value=animateMap(previous.zoom);rotation.value=animateMap(previous.angle);
    }
  };
  const fitCurrentMap=()=>{
   const fit=fitMap(visible,canvasW,canvasH);
-  tx.value=withTiming(fit.x*1.1);
-  ty.value=withTiming(fit.y*1.1);
-  scale.value=withTiming(fit.scale*1.1);
-  rotation.value=withTiming(0);
+  tx.value=animateMap(fit.x*1.1);
+  ty.value=animateMap(fit.y*1.1);
+  scale.value=animateMap(fit.scale*1.1);
+  rotation.value=animateMap(0);
 };
 useEffect(()=>{
   if(menu||!showEntireMap)return;
   const fit=fitMap(completeMap,canvasW,canvasH);
-  tx.value=withTiming(fit.x);
-  ty.value=withTiming(fit.y);
-  scale.value=withTiming(fit.scale);
-  rotation.value=withTiming(0);
+  tx.value=animateMap(fit.x);
+  ty.value=animateMap(fit.y);
+  scale.value=animateMap(fit.scale);
+  rotation.value=animateMap(0);
 },[menu,showEntireMap,completeMap,canvasW,canvasH]);
 
 const visibleById=useMemo(()=>new Map(visible.map(point=>[point.note.id,point])),[visible]);
@@ -988,6 +1210,7 @@ const node=(n:Note,x:number,y:number,level:number)=>{
       gesture={branchParent?Gesture.Simultaneous(
         taps,
         Gesture.Pan().minPointers(1).maxPointers(1).minDistance(4)
+          .onStart(()=>runOnJS(pauseChildRotation)(branchId))
           .onChange(e=>{
             const a=rotation.value,c=Math.cos(a),si=Math.sin(a);
             const k=Number.isFinite(scale.value)&&scale.value>0?scale.value:1;
@@ -997,15 +1220,17 @@ const node=(n:Note,x:number,y:number,level:number)=>{
             if(Number.isFinite(delta)&&Math.abs(delta)>0.00001)
               runOnJS(updateChildRotation)(branchId,delta);
           })
-          .onEnd(e=>{
+          .onEnd((e,success)=>{
+            if(!success)return;
             const a=rotation.value,c=Math.cos(a),si=Math.sin(a);
             const k=Number.isFinite(scale.value)&&scale.value>0?scale.value:1;
             const dx=k*(branchX*c-branchY*si),dy=k*(branchX*si+branchY*c);
             const denominator=Math.max(2500,Math.min(dx*dx+dy*dy,160*160));
             const speed=(dx*e.velocityY-dy*e.velocityX)/denominator;
             if(Number.isFinite(speed))
-              runOnJS(finishChildRotation)(branchId,Math.max(-2,Math.min(2,speed)));
+              runOnJS(finishChildRotation)(branchId,speed);
           })
+          .onFinalize((_e,success)=>{if(!success)runOnJS(commitChildRotation)(branchId);})
       ):taps}
     >
       <View collapsable={false} style={{
@@ -1053,6 +1278,17 @@ const node=(n:Note,x:number,y:number,level:number)=>{
 const centerX=canvasW/2,centerY=canvasH/2;
 
 const activeReader=mapNotesById.get(reader??'')||initial[0];
+const readerPath=useMemo(()=>{
+  const path:string[]=[];
+  const visited=new Set<string>();
+  let node=mapNotesById.get(reader??'');
+  while(node&&node.id!=='root'&&!visited.has(node.id)){
+    path.unshift(node.title||'Untitled note');
+    visited.add(node.id);
+    node=mapNotesById.get(node.parentId??'');
+  }
+  return path.join('  ›  ');
+},[reader,mapNotesById]);
 const previewCache=useMemo(()=>new WeakMap<Note[],Map<string,React.ReactElement>>(),[palette,effectiveTheme,mapPrefs.offsets,mapPrefs.colors]);
 const mapPreview=(root:Note,previewNotes:Note[]=notes)=>{
   let previews=previewCache.get(previewNotes);
@@ -1101,17 +1337,24 @@ const applyChosenColor=(color:string)=>{
 };
 const noteBodyView=(value:string)=>value.split('\n').map((line,index)=>(
   <View key={index} style={{minHeight:28}}>
-    <Text style={{fontSize:17,lineHeight:27,color:reader?noteDisplayText:palette.text}}>{parseRichLine(line).map((run,i)=><Text key={i} style={{fontWeight:run.bold?'700':'400',fontStyle:run.italic?'italic':'normal',textDecorationLine:run.underline?'underline':'none'}}>{run.text}</Text>)}</Text>
+    <Text style={[type.note,{color:reader?noteDisplayText:palette.text}]}>{parseRichLine(line).map((run,i)=><Text key={i} style={{fontWeight:run.bold?'700':'400',fontStyle:run.italic?'italic':'normal',textDecorationLine:run.underline?'underline':'none'}}>{run.text}</Text>)}</Text>
   </View>
 ));
-const shown=useMemo(()=>{
+const {shown,searchMatches}=useMemo(()=>{
  const order=new Map((mapPrefs.customOrder??[]).map((id,index)=>[id,index]));
  const archives=new Map(mapPrefs.archived.map((id,index)=>[id,index]));
  const pinned=new Set(mapPrefs.pinned);
  const query=librarySearch.trim().toLocaleLowerCase();
  const direction=sortDirection==='asc'?1:-1;
- return notes.filter(n=>n.parentId==='root'&&archives.has(n.id)===showArchive&&
-   (!folderFilter||hasLabel(n,folderFilter))&&matchesMapQuery(n,notebookChildren,query)).sort((a,b)=>{
+ const searchMatches=new Map<string,Note>();
+ const shown=notes.filter(n=>{
+   if(n.parentId!=='root'||archives.has(n.id)!==showArchive||(folderFilter&&!hasLabel(n,folderFilter)))return false;
+   if(!query)return true;
+   const match=findMapQueryMatch(n,notebookChildren,query);
+   if(!match)return false;
+   searchMatches.set(n.id,match);
+   return true;
+ }).sort((a,b)=>{
    if(showArchive)return archives.get(b.id)!-archives.get(a.id)!;
    if(librarySort==='custom'){
      const ai=order.get(a.id),bi=order.get(b.id);
@@ -1123,16 +1366,29 @@ const shown=useMemo(()=>{
    const result=librarySort==='title'?a.title.localeCompare(b.title,undefined,{sensitivity:'base'}):librarySort==='created'?Number(a.id.split('-')[0])-Number(b.id.split('-')[0]):a.updatedAt-b.updatedAt;
    return direction*result || a.id.localeCompare(b.id);
  });
+ return {shown,searchMatches};
 },[notes,notebookChildren,folderFilter,librarySearch,librarySort,sortDirection,mapPrefs.customOrder,mapPrefs.pinned,mapPrefs.archived,showArchive]);
 
 // Group nearby cards into virtualized masonry sections under a single scroll owner.
  // Each section keeps the approved alternating two-column order and variable card heights.
+const [dragOrigin,setDragOrigin]=useState<{id:string;top:number;left:number;chunk:number}|null>(null);
  const libraryChunks=useMemo(()=>{
    const chunks:Note[][]=[];
    const chunkSize=mapPrefs.viewMode==='grid'?16:12;
    for(let i=0;i<shown.length;i+=chunkSize)chunks.push(shown.slice(i,i+chunkSize));
+   if(dragOrigin){
+     // React keys are scoped to a chunk. Hold the active card in its original
+     // chunk until release so moving across a chunk boundary cannot end its drag.
+     const movedChunk=chunks.findIndex(chunk=>chunk.some(note=>note.id===dragOrigin.id));
+     if(chunks[dragOrigin.chunk]&&movedChunk>=0&&movedChunk!==dragOrigin.chunk){
+       const from=chunks[movedChunk];
+       const index=from.findIndex(note=>note.id===dragOrigin.id);
+       const [item]=from.splice(index,1);
+       chunks[dragOrigin.chunk].push(item);
+     }
+   }
    return chunks;
- },[shown,mapPrefs.viewMode]);
+ },[shown,mapPrefs.viewMode,dragOrigin]);
  const archiveSelection=(archive:boolean)=>{
   const targetIds=new Set(selected.filter(x=>x!=='root'));
   setMapPrefs(p=>({...p,archived:archive?[...new Set([...p.archived,...targetIds])]:p.archived.filter(x=>!targetIds.has(x))}));
@@ -1158,23 +1414,39 @@ const recordCardHeight=(id:string,height:number)=>{
  if(height<20)return;
  setLibraryCardHeights(p=>Math.abs((p[id]??0)-height)<2?p:{...p,[id]:height});
 };
-const [dragOrigin,setDragOrigin]=useState<{id:string;top:number;left:number;chunk:number}|null>(null);
+
 const layoutColumnRef=useRef<Record<string,number>>({});
  const archiveColumnRef=useRef<Record<string,number>>({});
  const labelColumnRefs=useRef<Record<string,Record<string,number>>>({});
 const lastDragTarget=useRef<string|null>(null);
+const [dropTarget,setDropTarget]=useState<string|null>(null);
+const reorderStart=useRef<{id:string;order:string;column:number}|null>(null);
+const reorderFeedback=useRef<typeof reorderStart.current>(null);
 const libraryListRef=useRef<FlatList<Note[]>>(null);
 const libraryScrollOffset=useRef(0);
+const libraryScrollPosition=useSharedValue(0);
+const [settleRevision,setSettleRevision]=useState(0);
 const dragUpdateBusy=useRef(false);
 const pendingDrop=useRef<(()=>void)|null>(null);
 const dragSession=useRef(0);
-const finishDrag=()=>{
+const finishDrag=(committed=false)=>{
+  if(committed)reorderFeedback.current=reorderStart.current;
+  reorderStart.current=null;
+  setDropTarget(null);
+  setSettleRevision(value=>value+1);
   dragSession.current++;
   pendingDrop.current=null;
   lastDragTarget.current=null;
   setDragOrigin(null);
   setSelected([]);setSelectionMenu(false);setCardMenuId(null);
 };
+useEffect(()=>{
+  const previous=reorderFeedback.current;
+  if(dragOrigin||!previous)return;
+  reorderFeedback.current=null;
+  const column=mapPrefs.customColumns?.[previous.id]??previous.column;
+  if(previous.order!==shown.map(note=>note.id).join('|')||previous.column!==column)confirmReorder();
+},[dragOrigin,shown,mapPrefs.customColumns]);
 // Use a 70% overlap threshold for direct placement. Gaps, adjacent-column
 // slots and the list tail also accept a dragged card.
 const reorderCard=(draggedId:string,dx:number,dy:number,release=false)=>{
@@ -1196,7 +1468,7 @@ const reorderCard=(draggedId:string,dx:number,dy:number,release=false)=>{
    completed=true;
    clearTimeout(timeout);
    dragUpdateBusy.current=false;
-   if(release&&session===dragSession.current)finishDrag();
+   if(release&&session===dragSession.current)finishDrag(lastDragTarget.current!==null);
    const finalDrop=pendingDrop.current;
    pendingDrop.current=null;
    finalDrop?.();
@@ -1241,6 +1513,7 @@ const reorderCard=(draggedId:string,dx:number,dy:number,release=false)=>{
       const targetKey=atEnd?'__end__':target;
       if(!release&&lastDragTarget.current===targetKey)return;
       lastDragTarget.current=targetKey;
+      setDropTarget(target);
       setMapPrefs(p=>{
        const roots=new Set(notes.filter(n=>n.parentId==='root').map(n=>n.id));
        const current=[...new Set([...(p.customOrder||[]),...shown.map(n=>n.id),...roots])].filter(id=>roots.has(id));
@@ -1258,9 +1531,9 @@ const reorderCard=(draggedId:string,dx:number,dy:number,release=false)=>{
   }
  });
 };
-const requestDeleteLabel=(item:Folder)=>showDialog('Delete label?', 'Maps assigned this label will remain available.',[
+const requestDeleteLabel=(item:Folder)=>showDialog('Delete this label?', `“${item.name}” will be removed from its maps. The maps will remain in your library.`,[
   {text:'Cancel',style:'cancel'},
-  {text:'Delete',style:'destructive',onPress:()=>{
+  {text:'Delete label',style:'destructive',onPress:()=>{
     const unassign=(list:Note[])=>list.map(note=>hasLabel(note,item.id)?removeLabel(note,item.id):note);
     setNotes(unassign);
     setTrash(previous=>previous.map(batch=>({...batch,notes:unassign(batch.notes)})));
@@ -1359,65 +1632,81 @@ const confirmExport=async()=>{
   }
 };
 
-const runBackup=async()=>{
-  if(!backupMode||backupBusy)return;
-
-  if(backupMode==='restore'&&!backupFile){showDialog('Choose a backup','Select a backup file before entering its password.');return;}
-  if(backupPassword.length<12){
-    showDialog(
-      'Password required',
-      'Use at least 12 characters. You will need this password to restore your backup.'
-    );
-    return;
-  }
-
+const withBackupOperation=async(operation:()=>Promise<void>)=>{
+  if(backupOperation.current)return;
+  backupOperation.current=true;
   setBackupBusy(true);
-  try{
-    if(backupMode==='save'){
-      const saved=await saveEncryptedBackup(
-        {notes,folders,focused,trash,mapPreferences:mapPrefs},
-        backupPassword
-      );
-
-      if(saved){
-        closeBackup();
-        showDialog(
-          'Backup saved',
-          'Keep your backup password safe. There is no password recovery.'
-        );
-      }
+  setBackupError('');
+  try{await operation();}
+  catch(error){
+    if(error instanceof BackupKeyUnavailable){
+      setBackupFile(file=>file&&{...file,keyAvailable:false});
     }else{
-      const restored=await decryptSelectedBackup(backupFile!.uri,backupPassword);
-      const restoredTrash=splitDeletedMaps(restored.trash);
-      const restoredNotes=normalizeLabels(restored.notes);
-      const restoredPreferences=normalizeMapPreferences(restored.mapPreferences);
-      if(restoredTrash.length&&!restoredPreferences.trashRetentionAcknowledged){
-        restoredPreferences.trashRetentionWarningSeen=false;
-      }
-      flushPreferencesWrite();
-      await saveSnapshot({...restored,notes:restoredNotes,trash:restoredTrash,mapPreferences:restoredPreferences});
-      setNotes(restoredNotes);
-      setFolders(restored.folders);
-      setTrash(restoredTrash);
-      setRetentionNotice(restoredTrash.length>0&&!restoredPreferences.trashRetentionAcknowledged);
-      setShowArchive(false);setShowTrash(false);
-      setFolderFilter(null);setSelected([]);setSelectedTrash([]);closeLibrarySearch();
-      clearUndoNotification();setArchiveUndoIds([]);
-      setFocused(restored.focused);
-      setMapPrefs(restoredPreferences);
-      closeBackup();
-      setSettings(false);
-      showDialog(
-        'Restore complete',
-        'The local notebook was replaced by the selected backup.'
-      );
+      setBackupError(error instanceof Error?error.message:String(error));
     }
-  }catch(e){
-    showDialog('Backup operation failed',String(e));
   }finally{
+    backupOperation.current=false;
     setBackupBusy(false);
   }
 };
+
+const chooseBackupFile=()=>withBackupOperation(async()=>{
+  const request=++backupPickerRequest.current;
+  const file=await selectBackupFile();
+  if(!file)return;
+  if(request!==backupPickerRequest.current){await discardBackupFile(file.uri);return;}
+  setBackupFile(file);
+  setBackupPassword('');
+  setShowBackupPassword(false);
+});
+
+const createBackup=()=>withBackupOperation(async()=>{
+  const saved=await saveEncryptedBackup({notes,folders,focused,trash,mapPreferences:mapPrefs},backupPassword,backupProtection);
+  if(!saved)return;
+  closeBackup();
+  showDialog('Backup saved',backupProtection==='password'
+    ?'Keep your backup password safe. You’ll need it to restore this file.'
+    :'You can restore this backup here while the secure key is available.');
+});
+
+const verifyBackup=()=>withBackupOperation(async()=>{
+  if(!backupFile)return;
+  if(backupFile.protection==='password'&&!backupPassword){
+    setBackupError('Enter the original backup password.');
+    return;
+  }
+  const snapshot=await decryptSelectedBackup(backupFile.uri,backupPassword,backupFile.protection);
+  Keyboard.dismiss();
+  setBackupPassword('');
+  setShowBackupPassword(false);
+  setReviewedBackup(snapshot);
+});
+
+const replaceNotebook=()=>withBackupOperation(async()=>{
+  if(!reviewedBackup)return;
+  const restored=reviewedBackup;
+  const restoredTrash=splitDeletedMaps(restored.trash);
+  const restoredNotes=normalizeLabels(restored.notes);
+  const restoredPreferences=normalizeMapPreferences(restored.mapPreferences);
+  if(restoredTrash.length&&!restoredPreferences.trashRetentionAcknowledged){
+    restoredPreferences.trashRetentionWarningSeen=false;
+  }
+  flushPreferencesWrite();
+  await saveSnapshot({...restored,notes:restoredNotes,trash:restoredTrash,mapPreferences:restoredPreferences});
+  setNotes(restoredNotes);
+  setFolders(restored.folders);
+  setTrash(restoredTrash);
+  setRetentionNotice(restoredTrash.length>0&&!restoredPreferences.trashRetentionAcknowledged);
+  setShowArchive(false);setShowTrash(false);
+  setFolderFilter(null);setSelected([]);setSelectedTrash([]);closeLibrarySearch();
+  clearUndoNotification();setArchiveUndoIds([]);
+  setFocused(restored.focused);
+  setMapPrefs(restoredPreferences);
+  closeBackup();
+  setSettings(false);
+  showDialog('Restore complete','The local notebook was replaced by the selected backup.');
+});
+
 
 if(storageError){
   return (
@@ -1447,6 +1736,7 @@ if(!loaded){
 
 if(locked){
   return (
+    <OrbitAccessibilityContext.Provider value={accessibility}>
     <PaletteContext.Provider value={palette}>
     <SafeAreaView style={[
       styles.screen,
@@ -1457,13 +1747,17 @@ if(locked){
         <MaterialIcon name="lockIcon" color={palette.muted}/>
         <Text style={[styles.logo,{color:palette.text}]}>Orbit Notes</Text>
       </View>
-      {biometrics&&!credentialFallback?(
+      {isLockedOut&&<View style={{padding:16,gap:4,borderRadius:14,backgroundColor:palette.control}}>
+        <Text style={{color:palette.text,fontWeight:'600'}}>Too many attempts</Text>
+        <Text style={[type.numeric,{color:palette.muted}]}>Try again in {remainingLockoutSeconds} {remainingLockoutSeconds===1?'second':'seconds'}.</Text>
+      </View>}
+      {biometrics&&!credentialFallback&&!isLockedOut?(
         <View style={{alignItems:'center',gap:20}}>
           <Svg width={48} height={48} viewBox="0 0 24 24" accessible={false}>
             <Path d={ANDROID_FINGERPRINT_PATH} fill={effectiveTheme==='dark'?'#B8B8B8':'#303030'}/>
           </Svg>
           <Text style={{color:palette.text,fontSize:19,fontWeight:'600'}}>Unlock with biometrics</Text>
-          <Button label="Use biometrics" tertiary onPress={async()=>{
+          <Button label="Use biometrics" tertiary disabled={isLockedOut} onPress={async()=>{
             if(bioPromptInProgress.current)return;
             bioPromptInProgress.current=true;
             try{if(await authenticateBiometric()){setLocked(false);setPinInput('');setCredentialFallback(false);}}
@@ -1480,13 +1774,14 @@ if(locked){
             keyboardType={storedCredentialType==='pin'?'number-pad':'default'}
             autoCapitalize="none" autoCorrect={false}
             value={pinInput}
+            editable={!isLockedOut}
             onChangeText={setPinInput}
             placeholder={storedCredentialType==='pin'?'Enter PIN':'Enter Password'}
             placeholderTextColor={palette.muted}
             style={[styles.input,{backgroundColor:palette.surface,color:palette.text,borderColor:palette.border}]}
           />
-          <Button label="Unlock" tertiary disabled={unlockBusy} onPress={unlock}/>
-          {biometrics&&<Button label="Use biometrics" onPress={async()=>{
+          <Button label="Unlock" tertiary disabled={unlockBusy||isLockedOut} onPress={unlock}/>
+          {biometrics&&<Button label="Use biometrics" tertiary disabled={isLockedOut} onPress={async()=>{
             setCredentialFallback(false);
             if(bioPromptInProgress.current)return;
             bioPromptInProgress.current=true;
@@ -1500,38 +1795,57 @@ if(locked){
     {renderAppDialog()}
     </SafeAreaView>
     </PaletteContext.Provider>
+    </OrbitAccessibilityContext.Provider>
   );
 }
   const showLibrarySearch=!showTrash&&!showArchive&&selected.length===0;
   const showEmptyLabel=!!folderFilter&&!showTrash&&!showArchive&&shown.length===0&&!librarySearch.trim();
+  const activeLabel=showLibrarySearch?folders.find(folder=>folder.id===folderFilter):undefined;
+  const changeLibraryView=()=>setMapPrefs(p=>({...p,viewMode:p.viewMode==='grid'?'list':'grid'}));
+  const libraryViewToggle=<IconButton label={mapPrefs.viewMode==='grid'?'listView':'gridView'} accessibilityLabel={mapPrefs.viewMode==='grid'?'Switch to list view':'Switch to card view'} onPress={changeLibraryView}/>;
+  const librarySortControl=(inPill:boolean)=>(
+    <Pressable accessibilityRole="button" accessibilityLabel="Sort maps" accessibilityState={{selected:librarySort!=='custom'}}
+      hitSlop={3} onPress={()=>{setLabelMenu(false);setSortMenu(v=>!v);}}
+      style={[{justifyContent:'center',alignItems:'center',borderRadius:21,backgroundColor:librarySort==='custom'?'transparent':palette.selection},
+        inPill?{minWidth:42,minHeight:42,marginRight:10,marginVertical:3}:{width:48,minHeight:48}]}>
+      <Svg width={24} height={24} viewBox="0 0 24 24">
+        <Path d="M9.1 12V4m-3.2 3.1 3.2-3.1 3.2 3.1" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={librarySort==='custom'||sortDirection==='asc'?1:0.28}/>
+        <Path d="M14.9 12v8m-3.2-3.1 3.2 3.1 3.2-3.1" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={librarySort==='custom'||sortDirection==='desc'?1:0.28}/>
+      </Svg>
+    </Pressable>
+  );
+  const backupHasPassword=(backupMode==='save'&&backupProtection==='password')||(backupFile?.protection==='password'&&!reviewedBackup);
   const libraryToolbar=(
 <View style={[styles.header,{gap:2}]}>
               {(!showLibrarySearch||!librarySearching)&&<IconButton label={selected.length||showTrash&&selectedTrash.length?'×':'☰'} accessibilityLabel={selected.length||showTrash&&selectedTrash.length?'Clear selection':'Open sidebar'} onPress={()=>{if(showTrash&&selectedTrash.length)setSelectedTrash([]);else if(selected.length)setSelected([]);else setSidebar(v=>!v);}}/>}
-              {selected.length>0&&<Text accessibilityLabel={selected.length+' maps selected'} style={{fontSize:18,fontWeight:'600',color:palette.text,minWidth:24}}>{selected.length}</Text>}
+              {selected.length>0&&<Text numberOfLines={1} accessibilityLabel={selected.length+' maps selected'} style={{fontSize:18,fontWeight:'600',color:palette.text,minWidth:24,flexShrink:1}}>{selected.length} selected</Text>}
               {showTrash?(
                 <View style={{flex:1,flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
                   <Text style={{color:palette.text,fontSize:21,fontWeight:'600'}}>{selectedTrash.length?selectedTrash.length+' selected':'Deleted'}</Text>
                   <View style={{flexDirection:'row',alignItems:'center'}}>
                     {selectedTrash.length>0&&<IconButton label="restoreIcon" accessibilityLabel="Restore selected deleted maps" onPress={restoreSelectedTrash}/>}
-                    <IconButton label="⋮" accessibilityLabel="Deleted items menu" onPress={()=>setTrashMenu(v=>!v)}/>
+                    <IconButton label="⋮" accessibilityLabel="Deleted items menu" controlRef={trashMenuTrigger} onPress={()=>setTrashMenu(v=>!v)}/>
                   </View>
                 </View>
               ):selected.length===0&&showArchive?(
                 <Text style={{flex:1,color:palette.text,fontSize:21,fontWeight:'600'}}>Archive</Text>
+              ):activeLabel&&!librarySearching?(
+                <View style={{flex:1,flexDirection:'row',alignItems:'center'}}>
+                  <Text accessibilityRole="header" numberOfLines={1} style={{flex:1,minWidth:0,color:palette.text,fontSize:16,fontWeight:'700'}}>{activeLabel.name}</Text>
+                  <IconButton label="search" accessibilityLabel="Search maps" onPress={()=>{searchFocusRequested.current=true;setLabelMenu(false);setSortMenu(false);setLibrarySearching(true);}}/>
+                  {libraryViewToggle}
+                  {librarySortControl(false)}
+                  <IconButton label="⋮" accessibilityLabel="Label actions" controlRef={labelMenuTrigger} onPress={()=>{setSortMenu(false);setLabelMenu(open=>!open);}}/>
+                </View>
               ):showLibrarySearch?(
                 <View style={{flex:1,flexDirection:'row',alignItems:'center',backgroundColor:palette.control,borderRadius:26,minHeight:48}}>
                   {librarySearching
                     ? <IconButton label="←" accessibilityLabel="Exit search" onPress={closeLibrarySearch}/>
                     : <IconButton label="search" accessibilityLabel="Search maps" color={palette.muted} onPress={()=>librarySearchInput.current?.focus()}/>}
-                  <TextInput ref={librarySearchInput} accessibilityLabel="Search all map contents" placeholder="Search Orbit Notes" placeholderTextColor={palette.muted} value={librarySearch} onFocus={()=>{setLibrarySearching(true);setSortMenu(false);}} onChangeText={setLibrarySearch} style={{flex:1,minWidth:20,fontSize:15,color:palette.text,paddingVertical:7}}/>
+                  <OrbitTextInput palette={palette} ref={librarySearchInput} accessibilityLabel={activeLabel?'Search maps in '+activeLabel.name:'Search all map contents'} placeholder="Search" placeholderTextColor={palette.muted} value={librarySearch} onFocus={()=>{setLibrarySearching(true);setSortMenu(false);}} onChangeText={setLibrarySearch} style={{flex:1,minWidth:20,...type.body,color:palette.text,paddingVertical:space.xs,borderWidth:0,backgroundColor:'transparent'}}/>
                   {librarySearching?<IconButton label="×" accessibilityLabel="Clear search" onPress={clearLibrarySearch} disabled={librarySearch.length===0}/>:<>
-                    <IconButton label={mapPrefs.viewMode==='grid'?'listView':'gridView'} accessibilityLabel={mapPrefs.viewMode==='grid'?'Switch to list view':'Switch to card view'} onPress={()=>setMapPrefs(p=>({...p,viewMode:p.viewMode==='grid'?'list':'grid'}))}/>
-                    <Pressable accessibilityRole="button" accessibilityLabel="Sort maps" accessibilityState={{selected:librarySort!=='custom'}} hitSlop={3} onPress={()=>setSortMenu(v=>!v)} style={{minWidth:42,minHeight:42,justifyContent:'center',alignItems:'center',borderRadius:21,marginRight:10,marginVertical:3,backgroundColor:librarySort==='custom'?'transparent':palette.selection}}>
-                      <Svg width={24} height={24} viewBox="0 0 24 24">
-                        <Path d="M9.1 12V4m-3.2 3.1 3.2-3.1 3.2 3.1" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={librarySort==='custom'||sortDirection==='asc'?1:0.28}/>
-                        <Path d="M14.9 12v8m-3.2-3.1 3.2 3.1 3.2-3.1" stroke={palette.text} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" fill="none" opacity={librarySort==='custom'||sortDirection==='desc'?1:0.28}/>
-                      </Svg>
-                    </Pressable>
+                    {libraryViewToggle}
+                    {librarySortControl(true)}
                   </>}
                 </View>
               ):(
@@ -1542,16 +1856,17 @@ if(locked){
                   }}/>
                   <IconButton label="palette" accessibilityLabel="Change selected card colors" onPress={()=>{setColorTarget('cards');}}/>
                   <IconButton label="label" accessibilityLabel="Assign labels to selected maps" onPress={()=>{setLabelQuery('');setMoveFolderMenu(true);}}/>
-                  <IconButton label="⋮" accessibilityLabel="More selection actions" onPress={()=>setSelectionMenu(v=>!v)}/>
+                  <IconButton label="⋮" accessibilityLabel="More selection actions" controlRef={selectionMenuTrigger} onPress={()=>setSelectionMenu(v=>!v)}/>
                 </View>
               )}
             </View>
 );
 return (
+  <OrbitAccessibilityContext.Provider value={accessibility}>
   <PaletteContext.Provider value={palette}>
   <SafeAreaProvider>
     <GestureHandlerRootView style={{flex:1}}>
-      <SafeAreaView style={[styles.screen,{backgroundColor:palette.canvas}]}>
+      <SafeAreaView ref={mapMenuFrame} style={[styles.screen,{backgroundColor:palette.canvas}]}>
         <StatusBar barStyle={statusBarStyle}/>
 
         <View style={[
@@ -1567,13 +1882,14 @@ return (
           <View style={{flexDirection:'row',alignItems:'center'}}>
             <IconButton label="Fit" accessibilityLabel="Fit map to screen" onPress={fitCurrentMap} capsule="square"/>
             <IconButton label="parentNote" accessibilityLabel="Go to parent note" onPress={()=>{if(parent)moveTo(parent.id);}} capsule="square"/>
-             <IconButton label="centerFocus" accessibilityLabel="Center focused note" onPress={()=>{tx.value=withTiming(-scale.value*(focusPoint?.x||0));ty.value=withTiming(-scale.value*(focusPoint?.y||0));rotation.value=withTiming(0);}} capsule="square"/>
+             <IconButton label="centerFocus" accessibilityLabel="Center focused note" onPress={()=>{tx.value=animateMap(-scale.value*(focusPoint?.x||0));ty.value=animateMap(-scale.value*(focusPoint?.y||0));rotation.value=animateMap(0);}} capsule="square"/>
              <IconButton label="miniMapIcon" accessibilityLabel={showMiniMap?"Hide mini-map":"Show mini-map"} onPress={()=>{if(readOnly)updateDeletedPreview(view=>({...view,showMiniMap:!view.showMiniMap}));else setEditableMiniMap(v=>!v);}} capsule="square" active={showMiniMap}/>
           </View>
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow:0,maxHeight:48}} contentContainerStyle={{alignItems:'center',paddingHorizontal:12,gap:4}}>
           {ancestors.filter(n=>n.id!=='root').map((n,i)=><Pressable key={n.id} accessibilityRole="button" accessibilityLabel={`Focus ${n.title||'Untitled'}`} onPress={()=>moveTo(n.id)} style={{padding:8}}><Text style={{color:n.id===mapFocus?palette.accent:palette.muted,fontWeight:n.id===mapFocus?'800':'500'}}>{i?'› ':''}{n.title||'Untitled'}</Text></Pressable>)}
+          {readOnly&&<Text style={{color:palette.muted,fontSize:12,backgroundColor:palette.control,borderRadius:12,paddingHorizontal:9,paddingVertical:4}}>Read-only</Text>}
         </ScrollView>
         {(nodeActions||mapMenu)&&<Pressable accessibilityLabel="Close menu" onPress={()=>{setNodeActions(null);setMapMenu(false);}} style={[StyleSheet.absoluteFill,{zIndex:20,elevation:10}]}/>}
         {nodeActions&&<View style={[styles.bottomSheet,{backgroundColor:palette.surface,borderColor:palette.border,borderTopLeftRadius:24,borderTopRightRadius:24,padding:16,gap:8,left:0,right:0}]}>
@@ -1590,11 +1906,13 @@ return (
           
         </View>}
         {mapMenu&&(
-          <View style={[styles.popup,{top:'auto',bottom:72,right:12,width:181,backgroundColor:palette.tertiarySoft,borderColor:palette.border}]}>
+          <OrbitPopover anchor={mapMenuTrigger.current} frame={mapMenuFrame.current} preferAbove width={198}
+            style={[styles.popup,{top:'auto',bottom:72,right:space.md,backgroundColor:readOnly?palette.surface:palette.tertiarySoft,borderColor:higherContrast?(readOnly?palette.text:palette.tertiaryInk):palette.border,borderWidth:higherContrast?2:1}]}>
+            <Text style={[styles.menuTitle,{color:readOnly?palette.muted:palette.tertiaryInk}]}>Map actions</Text>
             {!readOnly&&<ActionRow label="Export" icon="exportIcon" onPress={()=>{setMapMenu(false);exportOne('pdf');}}/>}
             {!readOnly&&current.parentId==='root'&&!mapPrefs.archived.includes(current.id)&&<ActionRow icon="archive" label="Archive" onPress={()=>{archiveOne(current.id,true);setMapMenu(false);setMenu(true);setShowArchive(false);}}/>}
             <ActionRow label="Help" icon="helpIcon" onPress={()=>{setGestureHelp(true);setMapMenu(false);}}/>
-          </View>
+          </OrbitPopover>
         )}
 
         <View
@@ -1646,44 +1964,48 @@ return (
             </View>
           </GestureDetector>
 
-          {!menu&&!readOnly&&<Pressable accessibilityRole="button" accessibilityLabel="Add child note" onPress={()=>{setMapPrefs(p=>({...p,collapsed:{...p.collapsed,[focused]:false}}));addChild(focused);}} style={{position:'absolute',right:18,bottom:17,width:58,height:58,borderRadius:19,backgroundColor:mapMenu||exportKind?palette.accent:palette.tertiary,alignItems:'center',justifyContent:'center',elevation:6,zIndex:9}}>
-            <Text style={{color:mapMenu||exportKind?palette.onAccent:palette.onTertiary,fontSize:32}}>+</Text>
+          {!menu&&!readOnly&&<Pressable accessibilityRole="button" accessibilityLabel="Add child note" onPress={()=>{setMapPrefs(p=>({...p,collapsed:{...p.collapsed,[focused]:false}}));addChild(focused);}} style={{position:'absolute',right:18,bottom:17,width:58,height:58,borderRadius:19,backgroundColor:palette.tertiary,alignItems:'center',justifyContent:'center',elevation:6,zIndex:9}}>
+            <Text style={{color:palette.onTertiary,fontSize:32}}>+</Text>
           </Pressable>}
         </View>
 
-        {!menu&&<View style={{height:56,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:6}}>
+        {!menu&&<View style={{minHeight:56,flexDirection:'row',flexWrap:wrapMapControls?'wrap':'nowrap',alignItems:'center',justifyContent:'space-between',paddingHorizontal:6}}>
           <View style={{flexDirection:'row',alignItems:'center',backgroundColor:palette.mapControl,borderRadius:24}}>
             <IconButton label="−" accessibilityLabel="Zoom out" targetWidth={mapControlWidth} onPress={()=>adjustZoom(-1)}/>
-            <Text accessibilityLabel={`Zoom ${zoomPercent} percent`} style={{fontSize:13,color:palette.text,width:zoomLabelWidth,textAlign:'center'}}>{zoomPercent}%</Text>
+            <Text accessibilityLabel={`Zoom ${zoomPercent} percent`} style={[type.supporting,type.numeric,{color:palette.text,width:zoomLabelWidth,textAlign:'center'}]}>{zoomPercent}%</Text>
             <IconButton label="+" accessibilityLabel="Zoom in" targetWidth={mapControlWidth} onPress={()=>adjustZoom(1)}/>
           </View>
           <IconButton label={showEntireMap?'shrinkAll':'expandAll'} accessibilityLabel={showEntireMap?'Collapse entire map':'Expand entire map'} capsule="circle" targetWidth={mapControlWidth} onPress={toggleEntireMap}/>
           <View style={{flexDirection:'row',alignItems:'center'}}>
             <IconButton label={mapCollapsed[mapFocus]?'expandBranch':'collapseBranch'} accessibilityLabel={mapCollapsed[mapFocus]?'Expand branch':'Collapse branch'} capsule="circle" targetWidth={mapControlWidth} onPress={()=>updateMapCollapsed(collapsed=>({...collapsed,[mapFocus]:!collapsed[mapFocus]}))}/>
             {!readOnly&&<IconButton label="palette" accessibilityLabel="Node color" capsule="circle" targetWidth={mapControlWidth} onPress={()=>{setColorTarget('node');}}/>}
-            <IconButton label="⋮" accessibilityLabel="More map actions" capsule="pill" targetWidth={mapControlWidth} onPress={()=>setMapMenu(v=>!v)}/>
+            <IconButton label="⋮" accessibilityLabel="More map actions" controlRef={mapMenuTrigger} capsule="pill" targetWidth={mapControlWidth} onPress={()=>setMapMenu(v=>!v)}/>
           </View>
         </View>}
-          {!menu&&showMiniMap&&<View style={{height:150,marginHorizontal:12,marginBottom:6,backgroundColor:palette.canvas,borderColor:palette.border,borderWidth:1,borderRadius:16,overflow:'hidden',padding:10}}><Text style={[styles.muted,{color:palette.muted}]}>Map overview · {completeMap.length} notes</Text><Animated.View style={miniRotationStyle}><Svg width="100%" height={118} viewBox="0 0 1000 540" preserveAspectRatio="xMidYMid meet">{miniLines.map(l=><Line key={l.id} x1={l.x1*miniBounds.scale+miniBounds.dx} y1={l.y1*miniBounds.scale+miniBounds.dy} x2={l.x2*miniBounds.scale+miniBounds.dx} y2={l.y2*miniBounds.scale+miniBounds.dy} stroke={palette.connector} strokeWidth={2}/>)}{completeMap.map(v=><Circle key={v.note.id} cx={v.x*miniBounds.scale+miniBounds.dx} cy={v.y*miniBounds.scale+miniBounds.dy} r={v.note.id===mapFocus?5:3.5} fill={v.note.id===mapFocus?palette.accent:palette.muted}/>)}</Svg></Animated.View></View>}
+          {!menu&&showMiniMap&&<View style={{height:150,marginHorizontal:12,marginBottom:6,backgroundColor:palette.canvas,borderColor:palette.border,borderWidth:1,borderRadius:16,overflow:'hidden',padding:10}}><View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8}}>
+            <Text style={{color:palette.text,fontWeight:'600'}}>Map overview</Text>
+            <Text style={[type.supporting,type.numeric,{color:palette.muted}]}>{completeMap.length} {completeMap.length===1?'note':'notes'}</Text>
+          </View><Animated.View style={miniRotationStyle}><Svg width="100%" height={118} viewBox="0 0 1000 540" preserveAspectRatio="xMidYMid meet">{miniLines.map(l=><Line key={l.id} x1={l.x1*miniBounds.scale+miniBounds.dx} y1={l.y1*miniBounds.scale+miniBounds.dy} x2={l.x2*miniBounds.scale+miniBounds.dx} y2={l.y2*miniBounds.scale+miniBounds.dy} stroke={palette.connector} strokeWidth={2}/>)}{completeMap.map(v=><Circle key={v.note.id} cx={v.x*miniBounds.scale+miniBounds.dx} cy={v.y*miniBounds.scale+miniBounds.dy} r={v.note.id===mapFocus?5:3.5} fill={v.note.id===mapFocus?palette.accent:palette.muted}
+            stroke={v.note.id===mapFocus?palette.onAccent:undefined} strokeWidth={v.note.id===mapFocus?2:0}/>)}</Svg></Animated.View></View>}
 
-        {!readOnly&&deletionUndo&&(<SwipeUndoNotice message={deletionUndo.kind==='branch'?'Branch deleted':'Moved to Deleted'} onUndo={undoDeletion} onDismiss={clearUndoNotification} bottom={74}/>)}
+        {!readOnly&&deletionUndo&&(<SwipeUndoNotice message={deletionUndo.kind==='branch'?'Branch deleted':deletionUndo.ids.length===1?'Map deleted':`${deletionUndo.ids.length} maps deleted`} onUndo={undoDeletion} onDismiss={clearUndoNotification} bottom={74}/>)}
         <Modal visible={gestureHelp} transparent animationType="fade" onRequestClose={()=>setGestureHelp(false)}>
           <View style={{flex:1,justifyContent:'flex-end',backgroundColor:'rgba(0,0,0,0.35)'}}>
             <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Dismiss gesture help" onPress={()=>setGestureHelp(false)}/>
             <View style={{backgroundColor:palette.surface,borderTopLeftRadius:24,borderTopRightRadius:24,padding:20,maxHeight:'82%'}}>
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{gap:12,paddingBottom:16}}>
-                <Text style={[styles.section,{color:palette.text}]}>Map gestures</Text>
-                <Text style={{color:palette.text,fontSize:15,lineHeight:24}}>Tap to focus a node.{"\n"}Double-tap to read.{readOnly?'':'\nTriple-tap to edit.'}{"\n"}{readOnly?'Long-press to show Read note.':'Long-press for note actions.'}{"\n"}Drag around a branch to rotate children.{"\n"}Use two fingers to zoom or rotate the map.</Text>
+                <Text style={[styles.section,{color:palette.text}]}>Map help</Text>
+                <Text style={{color:palette.text,fontSize:15,lineHeight:24}}>Tap to focus a node.{"\n"}Double-tap to read.{readOnly?'':'\nTriple-tap to edit.'}</Text>
                 <View style={{height:1,backgroundColor:palette.border,marginTop:8,marginBottom:4}}/>
                 <Text style={[styles.section,{color:palette.text}]}>Icon Guide</Text>
                 {([
                   ['Fit','Fit map','Scale the visible map to fit the screen.'],
+                  ['centerFocus','Centre focus','Centre the focused node and reset map rotation.'],
+                  ['miniMapIcon','Map overview','Show or hide the map overview.'],
+                  ['expandAll','Expand entire map','Reveal all hierarchy levels and fit the whole map.'],
                   ['expandBranch','Expand branch','Reveal the children of the focused node.'],
                   ['collapseBranch','Collapse branch','Hide the children of the focused node.'],
                   ['parentNote','Preceding level','Focus the parent of the current node.'],
-                  ['centerFocus','Centre focus','Centre the focused node and reset map rotation.'],
-                  ['miniMapIcon','Mini-map','Show or hide the map overview.'],
-                  ['expandAll','Expand entire map','Reveal all hierarchy levels and fit the whole map.'],
                   ['shrinkAll','Collapse entire map','Restore the default hierarchy display.']
                 ] as const).map(([symbol,title,description])=>(
                   <View key={symbol} style={{flexDirection:'row',alignItems:'center',gap:12,minHeight:42}}>
@@ -1694,7 +2016,9 @@ return (
                     </View>
                   </View>
                 ))}
+                <Text style={{color:palette.text,lineHeight:23}}>{readOnly?'Long-press to show Read note.':'Long-press for note actions.'} Drag around a branch to rotate children. Use two fingers to zoom or rotate the map.</Text>
               </ScrollView>
+              <Button label="Done" onPress={()=>setGestureHelp(false)}/>
             </View>
           </View>
         </Modal>
@@ -1723,35 +2047,32 @@ return (
                 Save {exportKind?.toUpperCase()} to device
               </Text>
               <Text style={[styles.muted,{color:palette.muted}]}>
-                Android requires folder access through its system picker when saving files to a chosen folder.
+                {exportTarget==='__selection__'&&selected.length>1?`Choose how to export ${selected.length} selected maps.`:'Choose an Android folder for the PDF.'}
               </Text>
               {exportTarget==='__selection__'&&selected.length>1&&<View style={styles.wrap}>
-                <Button label={`${!exportSeparate?'✓ ':''}Single PDF`} onPress={()=>setExportSeparate(false)}/>
-                <Button label={`${exportSeparate?'✓ ':''}Separate PDFs`} onPress={()=>setExportSeparate(true)}/>
+                <Button label={`${!exportSeparate?'✓ ':''}Single PDF`} soft={!exportSeparate} onPress={()=>setExportSeparate(false)}/>
+                <Button label={`${exportSeparate?'✓ ':''}Separate PDFs`} soft={exportSeparate} onPress={()=>setExportSeparate(true)}/>
               </View>}
-              {!exportSeparate&&<TextInput
+              {!exportSeparate&&<>
+              <Text style={{color:palette.muted,fontWeight:'600'}}>File name</Text>
+              <OrbitTextInput palette={palette} accessibilityLabel="PDF file name"
                 style={[styles.input,{backgroundColor:palette.surface,borderColor:palette.border,color:palette.text}]}
                 value={exportName}
                 onChangeText={setExportName}
                 editable={!exportBusy}
                 maxLength={100}
                 autoCapitalize="sentences"
-              />}
+              /></>}
               <Text style={[styles.muted,{color:palette.muted}]}>
-                {exportSeparate?`${selected.length} individual PDF files (named after each map)` :exportFilename()}
+                {exportSeparate?`${selected.length} individual PDF files (named after each map)` :`Will save as ${exportFilename()}`}
               </Text>
-              <View style={styles.wrap}>
-                <Button
-                  label="Cancel"
-                  onPress={()=>{
-                    if(!exportBusy)setExportKind(null);
-                  }}
-                />
+              <View style={{gap:4}}>
                 <Button
                   label={exportBusy?'Saving…':'Choose folder & save'}
-                  tertiary
+                  tertiary disabled={exportBusy}
                   onPress={confirmExport}
                 />
+                <Button label="Cancel" disabled={exportBusy} onPress={()=>setExportKind(null)}/>
               </View>
             </View>
           </View>
@@ -1792,92 +2113,71 @@ return (
           />
         </Modal>}
 
-        <Modal
-          visible={backupMode!==null}
-          transparent
-          animationType="fade"
-          onRequestClose={()=>{if(!backupBusy)closeBackup();}}
-        >
-          <View style={{
-            flex:1,
-            backgroundColor:'rgba(15,23,42,0.55)',
-            justifyContent:'center',
-            padding:22
-          }}>
-            <Pressable accessibilityLabel="Close backup dialog" onPress={()=>{if(!backupBusy)closeBackup();}} style={StyleSheet.absoluteFill}/>
-            <View style={{
-              backgroundColor:palette.surface,
-               padding:20,
-               borderRadius:26,
-              gap:14
-            }}>
-              <Text style={[styles.section,{color:palette.text}]}>
-                {backupMode==='save'
-                  ?'Create encrypted backup'
-                  :'Restore encrypted backup'}
-              </Text>
-              <Text style={[styles.muted,{color:palette.muted}]}>
-                {backupMode==='save'
-                  ?'Choose an Android folder and keep the password somewhere safe.'
-                  :'Select the backup file first. Then enter its password. Restoring will REPLACE the current notebook.'}
-              </Text>
-              {backupMode==='restore'&&<>
-                <Button label={backupFile?'Change backup file':'Select backup file'} disabled={backupBusy} onPress={async()=>{
-                  const request=++backupPickerRequest.current;
-                  try{
-                    const file=await selectBackupFile();
-                    if(!file)return;
-                    if(request!==backupPickerRequest.current){await discardBackupFile(file.uri);return;}
-                    setBackupFile(file);setBackupPassword('');
-                  }catch(e){
-                    if(request===backupPickerRequest.current)showDialog('Backup selection failed',String(e));
-                  }
-                }}/>
-                {backupFile&&<Text style={[styles.muted,{color:palette.muted}]}>{backupFile.name}</Text>}
-              </>}
-              {(backupMode==='save'||backupFile!==null)&&<TextInput
-                secureTextEntry
-                value={backupPassword}
-                onChangeText={setBackupPassword}
-                placeholder="Backup password (12+ characters)"
-                placeholderTextColor={palette.muted}
-                style={[styles.input,{backgroundColor:palette.surface,borderColor:palette.border,color:palette.text}]}
-                editable={!backupBusy}
-              />}
-              <View style={styles.wrap}>
-                <Button
-                  label="Cancel"
-                  onPress={()=>{if(!backupBusy)closeBackup();}}
-                />
-                <Button
-                  label={backupBusy
-                    ?'Working…'
-                    :backupMode==='save'
-                      ?'Choose folder & save'
-                      :'Restore selected backup'}
-                  tertiary
-                  onPress={()=>{
-                    if(backupMode==='restore'){
-                      showDialog(
-                        'Replace your notebook?',
-                        'This will overwrite all current notes on this device.',
-                        [
-                          {text:'Cancel',style:'cancel'},
-                          {
-                            text:'Continue',
-                            style:'destructive',
-                            onPress:runBackup
-                          }
-                        ]
-                      );
-                    }else{
-                      runBackup();
-                    }
+        <Modal visible={backupMode!==null} transparent animationType="fade"
+          onRequestClose={()=>{if(!backupOperation.current)closeBackup();}}>
+          <KeyboardAvoidingView behavior={Platform.OS==='android'?'height':'padding'} style={{flex:1,justifyContent:'flex-end',padding:space.lg,backgroundColor:roles.scrim}}>
+            <Pressable accessibilityLabel="Close backup dialog" onPress={()=>{if(!backupOperation.current)closeBackup();}} style={StyleSheet.absoluteFill}/>
+            <View style={{maxHeight:'95%',backgroundColor:palette.surface,borderRadius:shape.sheet}}>
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:space.xl,gap:space.md}}>
+                <Text accessibilityRole="header" style={[type.title,{color:palette.text}]}>
+                  {reviewedBackup?'Replace your notebook?':backupMode==='save'?'Create encrypted backup':'Restore encrypted backup'}
+                </Text>
+                {backupMode==='save'&&<>
+                  <Text style={[type.body,{color:palette.muted}]}>Choose how to protect this backup.</Text>
+                  <View style={{flexDirection:'row',gap:8}}>
+                    {(['password','biometric'] as const).map(protection=>(
+                      <OrbitPressable palette={palette} key={protection} accessibilityRole="radio" accessibilityState={{checked:backupProtection===protection,disabled:backupBusy}} disabled={backupBusy} onPress={()=>{
+                        setBackupProtection(protection);setBackupPassword('');setShowBackupPassword(false);setBackupError('');
+                      }} style={{flex:1,minHeight:48,borderRadius:14,borderWidth:1,borderColor:backupProtection===protection?palette.accent:palette.border,backgroundColor:backupProtection===protection?palette.selection:palette.background,justifyContent:'center',alignItems:'center'}}>
+                        <Text style={{color:palette.text,fontWeight:backupProtection===protection?'600':'400'}}>{protection==='password'?'Password':'Biometrics'}</Text>
+                      </OrbitPressable>
+                    ))}
+                  </View>
+                  {backupProtection==='biometric'&&<>
+                    <Text style={{color:palette.text,fontWeight:'600'}}>Restore on this device</Text>
+                    <Text style={{color:palette.muted}}>A biometric backup can be restored here while this app’s secure key is available. Use a password backup to move devices or reinstall Orbit Notes.</Text>
+                    {!canUseBiometricBackup()&&<Text style={{color:palette.error}}>Set up strong biometrics in Android settings or choose Password.</Text>}
+                  </>}
+                </>}
+                {backupMode==='restore'&&!backupFile&&<Text style={{color:palette.muted}}>Select a backup file. Orbit Notes will show how to unlock it.</Text>}
+                {backupMode==='restore'&&backupFile&&<>
+                  <Text style={{color:palette.muted,fontWeight:'600'}}>Selected backup</Text>
+                  <View style={{padding:12,gap:4,borderRadius:12,borderColor:palette.border,borderWidth:1}}>
+                    <Text style={{color:palette.text,fontWeight:'600'}}>{backupFile.name}</Text>
+                    <Text style={{color:palette.muted}}>{backupFile.protection==='biometric'?'Biometric backup':'Password backup'}</Text>
+                  </View>
+                  {reviewedBackup?<Text style={{color:palette.text}}>Restoring replaces your maps, labels, Deleted items and map preferences. Back up this notebook first if you want to keep it.</Text>
+                    :backupFile.keyAvailable?<>
+                      <Button label="Change file" disabled={backupBusy} onPress={chooseBackupFile}/>
+                      {backupFile.protection==='biometric'&&<Text style={{color:palette.muted}}>Verify with Android biometrics to review this backup before replacing your notebook.</Text>}
+                    </>:<>
+                      <Text style={{color:palette.error,fontWeight:'600'}}>Backup can’t be unlocked here</Text>
+                      <Text style={{color:palette.muted}}>Restore it on the original device and app installation while its secure key is available, or select a password-protected backup.</Text>
+                    </>}
+                </>}
+                {backupHasPassword&&<OrbitField palette={palette}
+                  label={backupMode==='save'?'Backup password':'Original backup password'}
+                  hint={backupMode==='save'?`At least ${BACKUP_PASSWORD_MIN} characters. Use a longer password for better protection. Keep this password to restore on another device.`:undefined}
+                  error={backupError}
+                  input={{
+                    secureTextEntry:!showBackupPassword,autoCapitalize:'none',autoCorrect:false,value:backupPassword,
+                    onChangeText:value=>{setBackupPassword(value);setBackupError('');},
+                    onBlur:()=>{if(backupMode==='save'&&backupPassword&&Array.from(backupPassword).length<BACKUP_PASSWORD_MIN)setBackupError('Use at least 6 characters.');},
+                    editable:!backupBusy,
                   }}
-                />
-              </View>
+                  trailing={<IconButton label={showBackupPassword?'hidePassword':'showPassword'}
+                    accessibilityLabel={showBackupPassword?'Hide password':'Show password'} disabled={backupBusy}
+                    onPress={()=>setShowBackupPassword(shown=>!shown)}/>}
+                />}
+                {!backupHasPassword&&!!backupError&&<Text accessibilityLiveRegion="polite" style={[type.supporting,{color:palette.error}]}>{backupError}</Text>}
+                {reviewedBackup?<Button label={backupBusy?'Restoring…':'Replace notebook'} danger disabled={backupBusy} onPress={replaceNotebook}/>
+                  :backupMode==='save'?<Button label={backupBusy?'Working…':backupProtection==='biometric'?'Use biometrics':'Choose folder & save'} tertiary disabled={backupBusy||(backupProtection==='biometric'&&!canUseBiometricBackup())} onPress={createBackup}/>
+                  :!backupFile||!backupFile.keyAvailable?<Button label={backupBusy?'Working…':backupFile?'Choose another file':'Select backup file'} tertiary disabled={backupBusy} onPress={chooseBackupFile}/>
+                  :<Button label={backupBusy?'Verifying…':backupFile.protection==='biometric'?'Use biometrics':'Restore selected backup'} tertiary disabled={backupBusy} onPress={verifyBackup}/>}
+                <Button label="Cancel" disabled={backupBusy} onPress={closeBackup}/>
+              </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         <Modal
@@ -1898,7 +2198,7 @@ return (
                 )}
                 {!readOnly&&!editing&&<IconButton label="+" accessibilityLabel="Add child note" capsule="tertiaryCircle" onPress={()=>reader&&addChild(reader)}/>}
                 {!readOnly&&!editing&&<IconButton label="✎" accessibilityLabel="Edit note" capsule="tertiaryCircle" onPress={()=>reader&&beginEdit(reader)}/>}
-                <IconButton label="×" accessibilityLabel={draftChildId===reader?'Discard new child note':'Close note'} capsule={editing?undefined:'tertiaryCircle'} color={editing?noteDisplayText:undefined} onPress={closeReaderWithCross}/>
+                <IconButton label="×" accessibilityLabel={draftChildId===reader?'Discard new child note':'Close note'} capsule={editing?undefined:readOnly?'circle':'tertiaryCircle'} color={editing||readOnly?noteDisplayText:undefined} onPress={closeReaderWithCross}/>
               </View>
             </View>
 
@@ -1918,7 +2218,7 @@ return (
                 <View style={[styles.editorField,{flex:1}]}>
                   <Text style={[styles.editorLabel,{color:palette.muted}]}>Note content</Text>
                   <RichNoteEditor key={reader||'note'} ref={richEditorRef} initialText={body} onChangeText={setBody} onFormatStateChange={state=>setEditorFormats(previous=>({...previous,...state}))}
-                     onReady={()=>setEditorReady(true)} textColor={noteDisplayText} backgroundColor={noteDisplayColor}/>
+                     onReady={()=>setEditorReady(true)} textColor={noteDisplayText} backgroundColor={noteDisplayColor} fontScale={fontScale}/>
                 </View>
                 <View style={{gap:5}}>
                   {formatToolbar&&<View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',borderRadius:16,borderWidth:1,borderColor:palette.border,backgroundColor:palette.surface,paddingHorizontal:2}}>
@@ -1940,6 +2240,7 @@ return (
               </KeyboardAvoidingView>
             ):(
               <ScrollView contentContainerStyle={[styles.editor,{backgroundColor:noteDisplayColor}]}>
+                {!!readerPath&&<Text numberOfLines={2} style={{color:storedNoteColor?noteDisplayText:palette.muted,fontSize:13,marginBottom:12}}>{readerPath}</Text>}
                 <Pressable onPress={readOnly?undefined:()=>{const now=Date.now();if(now-readerTapAt<360&&reader)beginEdit(reader);setReaderTapAt(now);}}>
                   <Text style={[styles.readerTitle,{color:noteDisplayText}]}>{activeReader?.title}</Text>
                 </Pressable>
@@ -1962,51 +2263,66 @@ return (
           navigationBarTranslucent
           onRequestClose={()=>handleLibraryBack()}
         >
-          <GestureHandlerRootView style={{flex:1}}><InsetSafeAreaView style={[styles.screen,{backgroundColor:palette.background}]} edges={['top']}>
+          <GestureHandlerRootView style={{flex:1}}><InsetSafeAreaView ref={libraryMenuFrame} style={[styles.screen,{backgroundColor:palette.background}]} edges={['top']}>
             {showTrash&&libraryToolbar}
              {!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>}
 
-            {(selectionMenu||moveFolderMenu||sidebar||sortMenu||trashMenu||cardMenuId)&&<Pressable accessibilityLabel="Close menu" onPress={()=>{setSelectionMenu(false);setMoveFolderMenu(false);setSidebar(false);setSortMenu(false);setTrashMenu(false);setCardMenuId(null);}} style={[StyleSheet.absoluteFill,{zIndex:20,elevation:10,backgroundColor:sidebar?'rgba(0,0,0,0.32)':'transparent'}]}/>}
-            {cardMenuId&&<View style={{position:'absolute',top:cardMenuPosition.top,left:cardMenuPosition.left,zIndex:34,elevation:22,width:176,borderRadius:15,padding:6,backgroundColor:palette.tertiarySoft,borderWidth:1,borderColor:palette.border}}>
+            {(selectionMenu||moveFolderMenu||sidebar||sortMenu||trashMenu||cardMenuId||labelMenu)&&<Pressable accessibilityLabel="Close menu" onPress={()=>{setSelectionMenu(false);setMoveFolderMenu(false);setSidebar(false);setSortMenu(false);setTrashMenu(false);setCardMenuId(null);setLabelMenu(false);}} style={[StyleSheet.absoluteFill,{zIndex:20,elevation:10,backgroundColor:sidebar?'rgba(0,0,0,0.32)':'transparent'}]}/>}
+            {labelMenu&&activeLabel&&<OrbitPopover anchor={labelMenuTrigger.current} frame={libraryMenuFrame.current} width={220}
+              style={[styles.popup,{backgroundColor:palette.tertiarySoft,borderColor:higherContrast?palette.tertiaryInk:palette.border,borderWidth:higherContrast?2:1}]}>
+              <Text style={[styles.menuTitle,{color:palette.tertiaryInk}]}>{activeLabel.name}</Text>
+              <ActionRow label="Rename label" icon="✎" onPress={()=>{
+                setLabelMenu(false);setCreatingFolder(false);setFolderName(activeLabel.name);setEditingFolderId(activeLabel.id);setLabelManager(true);
+              }}/>
+              <ActionRow label="Delete label" icon="🗑" danger onPress={()=>{setLabelMenu(false);requestDeleteLabel(activeLabel);}}/>
+            </OrbitPopover>}
+            {cardMenuId&&<OrbitPopover anchor={cardMenuTriggers.current[cardMenuId]} frame={libraryMenuFrame.current} width={220}
+              style={[styles.popup,{backgroundColor:palette.tertiarySoft,borderColor:higherContrast?palette.tertiaryInk:palette.border,borderWidth:higherContrast?2:1}]}>
+              <Text style={[styles.menuTitle,{color:palette.tertiaryInk}]} numberOfLines={2}>{mapNotesById.get(cardMenuId)?.title||'Untitled map'}</Text>
+              {showArchive&&<ActionRow label="Unarchive" icon="unarchive" onPress={()=>{archiveOne(cardMenuId,false);setCardMenuId(null);}}/>}
               <ActionRow label={mapPrefs.pinned.includes(cardMenuId)?'Unpin':'Pin'} icon="pin" onPress={()=>{
                 const target=cardMenuId!;setMapPrefs(p=>({...p,pinned:p.pinned.includes(target)?p.pinned.filter(item=>item!==target):[...p.pinned,target]}));setCardMenuId(null);
               }}/>
               <ActionRow label="Labels" icon="label" onPress={()=>{setSelected([cardMenuId!]);setCardMenuId(null);setLabelQuery('');setMoveFolderMenu(true);}}/>
-              <ActionRow label="Color" icon="palette" onPress={()=>{setSelected([cardMenuId!]);setCardMenuId(null);setColorTarget('cards');}}/>
-              <ActionRow label={showArchive?'Unarchive':'Archive'} icon={showArchive?'unarchive':'archive'} onPress={()=>{archiveOne(cardMenuId!,!showArchive);setCardMenuId(null);}}/>
+              <ActionRow label="Colour" icon="palette" onPress={()=>{setSelected([cardMenuId!]);setCardMenuId(null);setColorTarget('cards');}}/>
+              {!showArchive&&<ActionRow label="Archive" icon="archive" onPress={()=>{archiveOne(cardMenuId,true);setCardMenuId(null);}}/>}
               <ActionRow label="Export" icon="exportIcon" onPress={()=>{exportOne('pdf',cardMenuId!);setCardMenuId(null);}}/>
               <View style={{height:1,backgroundColor:palette.border,marginVertical:3}}/>
               <ActionRow label="Delete" icon="🗑" danger onPress={()=>{removeBranch(cardMenuId!);setCardMenuId(null);}}/>
-            </View>}
-            {trashMenu&&showTrash&&<View style={[styles.popup,{backgroundColor:palette.tertiarySoft,borderColor:palette.border,top:56,right:12,zIndex:32,paddingVertical:6,minWidth:220}]}>
-              <ActionRow label={selectedTrash.length?'Delete forever':'Empty bin'} icon="🗑" danger onPress={()=>{setTrashMenu(false);if(selectedTrash.length)removeSelectedTrash();else if(trash.length)showDialog('Empty Deleted?','Permanently delete all items in Deleted?',[
+            </OrbitPopover>}
+            {trashMenu&&showTrash&&<OrbitPopover anchor={trashMenuTrigger.current} frame={libraryMenuFrame.current} width={220}
+              style={[styles.popup,{backgroundColor:palette.tertiarySoft,borderColor:higherContrast?palette.tertiaryInk:palette.border,borderWidth:higherContrast?2:1}]}>
+              <Text style={[styles.menuTitle,{color:palette.tertiaryInk}]}>Deleted</Text>
+              <ActionRow label={selectedTrash.length?'Delete forever':'Empty Deleted'} icon="🗑" danger onPress={()=>{setTrashMenu(false);if(selectedTrash.length)removeSelectedTrash();else if(trash.length)showDialog('Empty Deleted?','Permanently delete all items in Deleted?',[
                 {text:'Cancel',style:'cancel'},
                 {text:'Empty Deleted',style:'destructive',onPress:()=>{setTrash([]);setSelectedTrash([]);}}
               ]);}}/>
-            </View>}
+            </OrbitPopover>}
             {selectionMenu&&selected.length>0&&(
-              <View style={[styles.popup,{top:64,right:12,left:undefined,bottom:undefined,width:225,backgroundColor:palette.tertiarySoft,borderColor:palette.border,zIndex:32}]}>
+              <OrbitPopover anchor={selectionMenuTrigger.current} frame={libraryMenuFrame.current} width={225}
+                style={[styles.popup,{backgroundColor:palette.tertiarySoft,borderColor:higherContrast?palette.tertiaryInk:palette.border,borderWidth:higherContrast?2:1}]}>
+                <Text style={[styles.menuTitle,{color:palette.tertiaryInk}]}>Selected maps</Text>
                 <ActionRow icon={showArchive?'unarchive':'archive'} label={showArchive?'Unarchive':'Archive'} onPress={()=>archiveSelection(!showArchive)}/>
                 <ActionRow label="Export" icon="exportIcon" onPress={()=>{setSelectionMenu(false);exportSelected();}}/>
                 <View style={{height:1,backgroundColor:palette.border,marginVertical:4}}/>
                 <ActionRow label="Delete" icon="🗑" danger onPress={()=>{setSelectionMenu(false);deleteSelected();}}/>
-              </View>
+              </OrbitPopover>
             )}
 
                         {sortMenu&&<View style={[styles.bottomSheet,{left:0,right:0,bottom:0,borderRadius:0,borderTopLeftRadius:24,borderTopRightRadius:24,backgroundColor:palette.surface,borderColor:palette.border,padding:16,gap:4}]}>
               <Text style={{fontSize:18,fontWeight:'600',color:palette.text,paddingVertical:10}}>Sort by</Text>
               {(['custom','created','modified','title'] as const).map(option=>(
-                <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:librarySort===option}}
+                <OrbitPressable palette={palette} key={option} accessibilityRole="button" accessibilityState={{selected:librarySort===option}}
                   accessibilityLabel={option==='custom'?'Custom sort':option==='created'?'Date created':option==='modified'?'Date modified':'Title'}
                   onPress={()=>{if(librarySort===option&&option!=='custom')toggleLibraryDirection();else setLibrarySort(option);setSortMenu(false);}}
-                  style={{minHeight:52,flexDirection:'row',alignItems:'center',paddingHorizontal:12}}>
+                  style={{minHeight:52,flexDirection:'row',alignItems:'center',paddingHorizontal:12,borderRadius:12,backgroundColor:librarySort===option?palette.selection:'transparent'}}>
                   <View style={{width:30,alignItems:'flex-start'}}>
                     {librarySort===option&&(option==='custom'
                       ?<MaterialIcon name="✓" color={palette.text}/>
                       :<Svg width={22} height={22} viewBox="0 0 24 24"><Path d={sortDirection==='desc'?'M12 4v16m-6-6 6 6 6-6':'M12 20V4m-6 6 6-6 6 6'} stroke={palette.text} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none"/></Svg>)}
                   </View>
                   <Text style={{color:palette.text,fontSize:16}}>{option==='custom'?'Custom':option==='created'?'Date created':option==='modified'?'Date modified':'Title'}</Text>
-                </Pressable>
+                </OrbitPressable>
               ))}
             </View>}
             <Modal visible={moveFolderMenu} animationType="slide" onRequestClose={()=>{setMoveFolderMenu(false);setLabelQuery('');}}>
@@ -2025,12 +2341,12 @@ return (
                   {folders.filter(f=>f.name.toLocaleLowerCase().includes(labelQuery.trim().toLocaleLowerCase())).map(f=>{
                     const all=selected.length>0&&selected.every(target=>{const note=notes.find(n=>n.id===target);return note?hasLabel(note,f.id):false;});
                     const some=selected.some(target=>{const note=notes.find(n=>n.id===target);return note?hasLabel(note,f.id):false;});
-                    return <Pressable key={f.id} accessibilityRole="checkbox" accessibilityState={{checked:all}} accessibilityLabel={'Assign label '+f.name} onPress={()=>moveSelection(f.id)}
+                    return <Pressable key={f.id} accessibilityRole="checkbox" accessibilityState={{checked:all?true:some?'mixed':false}} accessibilityLabel={'Assign label '+f.name} onPress={()=>moveSelection(f.id)}
                       style={{minHeight:64,flexDirection:'row',alignItems:'center',gap:22,paddingHorizontal:20}}>
                       <MaterialIcon name="label" color={palette.tertiaryInk} fillLabel/>
                       <Text style={{flex:1,fontSize:17,color:palette.text}}>{f.name}</Text>
-                      <View style={{width:23,height:23,borderRadius:3,borderWidth:2.1,borderColor:all||some?palette.accent:palette.muted,backgroundColor:all?palette.accent:'transparent',alignItems:'center',justifyContent:'center'}}>
-                        {all?<Svg width={17} height={17} viewBox="0 0 24 24"><Path d="M4 12l5 5L20 6" fill="none" stroke={palette.onAccent} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"/></Svg>:some?<View style={{width:11,height:3,backgroundColor:palette.accent,borderRadius:1}}/>:null}
+                      <View style={{width:23,height:23,borderRadius:3,borderWidth:2.1,borderColor:all||some?palette.accent:palette.muted,backgroundColor:all||some?palette.accent:'transparent',alignItems:'center',justifyContent:'center'}}>
+                        {all?<Svg width={17} height={17} viewBox="0 0 24 24"><Path d="M4 12l5 5L20 6" fill="none" stroke={palette.onAccent} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"/></Svg>:some?<View style={{width:11,height:3,backgroundColor:palette.onAccent,borderRadius:1}}/>:null}
                       </View>
                     </Pressable>;
                   })}
@@ -2046,52 +2362,49 @@ return (
               </InsetSafeAreaView>
             </Modal>
 
-            {sidebar&&(
-              <GestureDetector gesture={Gesture.Pan().activeOffsetX([-40,40]).onEnd(e=>{if(e.translationX<-55)runOnJS(setSidebar)(false);})}>
-              <Animated.View entering={FadeInLeft.duration(220)} exiting={FadeOutLeft.duration(160)} style={[styles.sidebar,{backgroundColor:palette.surface,borderRightColor:palette.border}]}>
+            <OrbitDrawer open={sidebar} onOpenChange={setSidebar} width={Math.min(windowWidth*0.76,300)}
+              style={[styles.sidebar,{backgroundColor:palette.surface,borderRightColor:higherContrast?palette.text:palette.border,borderRightWidth:higherContrast?2:1}]}>
                 <View style={[styles.header,{paddingTop:Math.max(StatusBar.currentHeight||24,24),minHeight:88}]}>
                    <Text style={[styles.section,{color:palette.text}]}>
                      Orbit Notes
                   </Text>
                 </View>
                 <ScrollView contentContainerStyle={{
-                  padding:12,
-                  gap:10
+                  padding:space.md,
+                  gap:space.sm
                 }}>
 
-                  <Pressable accessibilityRole="button" accessibilityLabel="Maps" onPress={()=>{setFolderFilter(null);setShowTrash(false);setShowArchive(false);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12,borderRadius:28,backgroundColor:!showArchive&&!showTrash&&!folderFilter?selectedSidebarColor:'transparent'}}>
+                  <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Maps" onPress={()=>{setFolderFilter(null);setShowTrash(false);setShowArchive(false);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:space.md,padding:space.md,borderRadius:shape.pill,minHeight:touchTarget,backgroundColor:!showArchive&&!showTrash&&!folderFilter?selectedSidebarColor:'transparent'}}>
                     <MaterialIcon name="allMaps" color={!showArchive&&!showTrash&&!folderFilter?selectedSidebarText:palette.text}/><Text style={{color:!showArchive&&!showTrash&&!folderFilter?selectedSidebarText:palette.text}}>Maps</Text>
-                  </Pressable>
+                  </OrbitPressable>
                   {folders.length>0&&<>
                     <View style={{height:1,backgroundColor:palette.border,marginVertical:5}}/>
                     <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:12}}>
                       <Text style={{color:palette.muted,fontWeight:'600'}}>Labels</Text>
-                      <Pressable accessibilityRole="button" accessibilityLabel="Edit labels" onPress={()=>{setLabelManager(true);setSidebar(false);}} style={{padding:8}}><Text style={{color:palette.accent,fontWeight:'600'}}>Edit</Text></Pressable>
+                      <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Edit labels" onPress={()=>{setLabelManager(true);setSidebar(false);}} style={{padding:8}}><Text style={{color:palette.accent,fontWeight:'600'}}>Edit</Text></OrbitPressable>
                     </View>
                     {folders.map(item=>(
-                      <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Filter '+item.name} onPress={()=>{setFolderFilter(item.id);setShowTrash(false);setShowArchive(false);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12,borderRadius:28,backgroundColor:folderFilter===item.id?selectedSidebarColor:'transparent'}}>
+                      <OrbitPressable palette={palette} key={item.id} accessibilityRole="button" accessibilityLabel={'Filter '+item.name} onPress={()=>{setFolderFilter(item.id);setShowTrash(false);setShowArchive(false);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:space.md,padding:space.md,borderRadius:shape.pill,minHeight:touchTarget,backgroundColor:folderFilter===item.id?selectedSidebarColor:'transparent'}}>
                         <MaterialIcon name="label" color={folderFilter===item.id?selectedSidebarText:palette.text}/>
                         <Text style={{color:folderFilter===item.id?selectedSidebarText:palette.text,flex:1}}>{item.name}</Text>
-                      </Pressable>
+                      </OrbitPressable>
                     ))}
                   </>}
-                  <Pressable accessibilityRole="button" accessibilityLabel="Create new label" onPress={()=>{setEditingFolderId(null);setFolderName('');setCreatingFolder(true);setLabelManager(true);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',padding:12,gap:14}}>
+                  <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Create new label" onPress={()=>{setEditingFolderId(null);setFolderName('');setCreatingFolder(true);setLabelManager(true);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',padding:space.md,gap:space.md,minHeight:touchTarget}}>
                     <MaterialIcon name="+" color={palette.text}/><Text style={{color:palette.text}}>Create new label</Text>
-                  </Pressable>
+                  </OrbitPressable>
                   {folders.length>0&&<View style={{height:1,backgroundColor:palette.border,marginVertical:5}}/>}
-                  <Pressable accessibilityRole="button" accessibilityLabel="Archive" onPress={()=>{setShowArchive(true);setShowTrash(false);setFolderFilter(null);setSelected([]);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12,borderRadius:28,backgroundColor:showArchive?selectedSidebarColor:'transparent'}}>
+                  <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Archive" onPress={()=>{setShowArchive(true);setShowTrash(false);setFolderFilter(null);setSelected([]);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:space.md,padding:space.md,borderRadius:shape.pill,minHeight:touchTarget,backgroundColor:showArchive?selectedSidebarColor:'transparent'}}>
                     <MaterialIcon name="archive" color={showArchive?selectedSidebarText:palette.text}/><Text style={{color:showArchive?selectedSidebarText:palette.text}}>Archive</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Deleted" onPress={()=>{setShowTrash(true);setShowArchive(false);setFolderFilter(null);setSelectedTrash([]);setSelected([]);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12,borderRadius:28,backgroundColor:showTrash?selectedSidebarColor:'transparent'}}>
+                  </OrbitPressable>
+                  <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Deleted" onPress={()=>{setShowTrash(true);setShowArchive(false);setFolderFilter(null);setSelectedTrash([]);setSelected([]);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:space.md,padding:space.md,borderRadius:shape.pill,minHeight:touchTarget,backgroundColor:showTrash?selectedSidebarColor:'transparent'}}>
                     <MaterialIcon name="🗑" color={showTrash?selectedSidebarText:palette.text}/><Text style={{color:showTrash?selectedSidebarText:palette.text}}>Deleted</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={()=>{setSettings(true);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12}}>
+                  </OrbitPressable>
+                  <OrbitPressable palette={palette} accessibilityRole="button" accessibilityLabel="Settings" onPress={()=>{setSettings(true);setSidebar(false);}} style={{flexDirection:'row',alignItems:'center',gap:14,padding:12}}>
                     <MaterialIcon name="settingsIcon" color={palette.text}/><Text style={{color:palette.text}}>Settings</Text>
-                  </Pressable>
+                  </OrbitPressable>
                 </ScrollView>
-              </Animated.View>
-              </GestureDetector>
-            )}
+            </OrbitDrawer>
 
             <Modal visible={labelManager} animationType="slide" onRequestClose={()=>{setLabelManager(false);setEditingFolderId(null);setCreatingFolder(false);}}>
               <SafeAreaView style={[styles.screen,{backgroundColor:palette.background,padding:18}]}>
@@ -2103,7 +2416,7 @@ return (
                   {creatingFolder?(
                     <View style={{flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:8,minHeight:56,borderRadius:28,backgroundColor:palette.tertiarySoft}}>
                       <IconButton label="×" accessibilityLabel="Cancel new label" color={palette.tertiaryInk} onPress={()=>{setCreatingFolder(false);setFolderName('');}}/>
-                      <TextInput accessibilityLabel="New label name" autoFocus value={folderName} onChangeText={setFolderName} placeholder="Label name" placeholderTextColor={palette.tertiaryInk} style={{flex:1,borderBottomWidth:1,borderBottomColor:palette.tertiaryInk,color:palette.tertiaryInk,fontSize:16}}/>
+                      <OrbitTextInput palette={palette} accessibilityLabel="New label name" autoFocus value={folderName} onChangeText={setFolderName} placeholder="Label name" placeholderTextColor={palette.tertiaryInk} style={{flex:1,borderWidth:0,borderBottomWidth:1,borderBottomColor:palette.tertiaryInk,color:palette.tertiaryInk,backgroundColor:'transparent',paddingHorizontal:0}}/>
                       <IconButton label="✓" accessibilityLabel="Create label" color={palette.tertiaryInk} onPress={()=>{
                         const nextName=folderName.trim();if(!nextName)return;
                         const newId=id();setFolders(fs=>[...fs,{id:newId,name:nextName}]);
@@ -2121,12 +2434,11 @@ return (
                       {editingFolderId===item.id?(
                         <>
                           <IconButton label="🗑" accessibilityLabel={'Delete label '+item.name} danger onPress={()=>requestDeleteLabel(item)}/>
-                          <TextInput accessibilityLabel="Rename label" value={folderName} onChangeText={setFolderName} autoFocus style={{flex:1,borderBottomWidth:1,borderBottomColor:palette.accent,color:palette.text,fontSize:16}}/>
+                          <OrbitTextInput palette={palette} accessibilityLabel="Rename label" value={folderName} onChangeText={setFolderName} autoFocus style={{flex:1,borderWidth:0,borderBottomWidth:1,borderBottomColor:palette.accent,color:palette.text,backgroundColor:'transparent',paddingHorizontal:0}}/>
                           <IconButton label="✓" accessibilityLabel="Save label name" onPress={()=>{if(folderName.trim())setFolders(fs=>fs.map(x=>x.id===item.id?{...x,name:folderName.trim()}:x));setEditingFolderId(null);}}/>
                         </>
                       ):(
                         <>
-                          <IconButton label="🗑" accessibilityLabel={'Delete label '+item.name} danger onPress={()=>requestDeleteLabel(item)}/>
                           <Text style={{flex:1,color:palette.text,fontSize:16}}>{item.name}</Text>
                           <IconButton label="✎" accessibilityLabel={'Edit label '+item.name} onPress={()=>{setEditingFolderId(item.id);setFolderName(item.name);}}/>
                         </>
@@ -2141,6 +2453,7 @@ return (
                 <ScrollView contentContainerStyle={{padding:12}} contentOffset={deletedListOffset.current}
                   scrollEventThrottle={32} onScroll={e=>{deletedScrollY.current=e.nativeEvent.contentOffset.y;}}>
                   <View style={{width:'100%',gap:12,padding:8}}>
+                  {trash.length>0&&selectedTrash.length===0&&<Text style={{color:palette.muted,fontWeight:'500'}}>{trash.length} deleted {trash.length===1?'map':'maps'}</Text>}
                   {!mapPrefs.trashRetentionAcknowledged&&trash.length>0&&(
                     <View style={{gap:8,padding:12,borderColor:palette.border,borderWidth:1,borderRadius:14}}>
                       <Text style={{color:palette.text}}>Review existing deleted items before activating the seven-day retention policy.</Text>
@@ -2158,7 +2471,7 @@ return (
                     <Pressable key={batch.id} accessibilityRole="button" accessibilityLabel={'Open deleted map '+(batch.notes[0]?.title||'Untitled')} accessibilityHint="Tap for read-only preview; long press to select"
                       onPress={()=>{if(selectedTrash.length)setSelectedTrash(v=>v.includes(batch.id)?v.filter(x=>x!==batch.id):[...v,batch.id]);else openDeletedMap(batch);}}
                       onLongPress={()=>setSelectedTrash(v=>v.includes(batch.id)?v:[...v,batch.id])}
-                      style={[styles.listRow,{width:mapPrefs.viewMode==='grid'?'48.2%':'100%',minHeight:mapPrefs.viewMode==='grid'?110:66,backgroundColor:card.backgroundColor,borderColor:selectedTrash.includes(batch.id)?(trashMenu?palette.accent:palette.tertiaryInk):palette.border,borderWidth:selectedTrash.includes(batch.id)?3:1},mapPrefs.viewMode==='grid'&&{alignItems:'stretch',flexDirection:'column',padding:10}]}>
+                      style={[styles.listRow,{width:mapPrefs.viewMode==='grid'?'48.2%':'100%',minHeight:mapPrefs.viewMode==='grid'?110:66,backgroundColor:card.backgroundColor,borderColor:selectedTrash.includes(batch.id)?palette.tertiaryInk:palette.border,borderWidth:selectedTrash.includes(batch.id)?3:1},mapPrefs.viewMode==='grid'&&{alignItems:'stretch',flexDirection:'column',padding:10}]}>
                       <View style={{flex:1,width:'100%'}}>
                         <Text numberOfLines={2} style={[styles.listTitle,{color:card.color}]}>{batch.notes[0]?.title||'Untitled map'}</Text>
                         {mapPrefs.viewMode==='grid'&&<View style={{overflow:'hidden',borderRadius:10}}>{mapPreview(batch.notes.find(n=>n.parentId==='root')||batch.notes[0],batch.notes)}</View>}
@@ -2169,17 +2482,21 @@ return (
                 </View></ScrollView>
               ):(
                 <View style={{flex:1}}>
-                  <FlatList ref={libraryListRef} style={{flex:1}} contentContainerStyle={{gap:10,paddingHorizontal:12,paddingTop:0,paddingBottom:64}}
+                  <FlatList ref={libraryListRef} style={{flex:1}} contentContainerStyle={{gap:space.md,paddingHorizontal:space.md,paddingTop:0,paddingBottom:64}}
                     keyboardShouldPersistTaps="handled"
                     scrollEventThrottle={32}
-                    onScroll={e=>{libraryScrollOffset.current=e.nativeEvent.contentOffset.y;}}
-                    ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}
+                    onScroll={e=>{libraryScrollOffset.current=e.nativeEvent.contentOffset.y;libraryScrollPosition.value=libraryScrollOffset.current;}}
+                    ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>
+                      {libraryToolbar}
+                      {((showArchive&&shown.length>0)||(librarySearching&&librarySearch.trim()&&shown.length>0))&&
+                        <Text style={{paddingHorizontal:6,paddingBottom:6,color:palette.muted,fontWeight:'500'}}>{shown.length} {showArchive?'archived':'matching'} {shown.length===1?'map':'maps'}</Text>}
+                    </View>}
                     data={libraryChunks} extraData={libraryCardHeights} keyExtractor={(_,index)=>'chunk-'+index}
                     initialNumToRender={2} maxToRenderPerBatch={2} windowSize={5} removeClippedSubviews={false}
                     renderItem={({item:chunk,index:chunkIndex})=>{
                      const grid=mapPrefs.viewMode==='grid';
-                     const availableWidth=W-24;
-                     const gutter=10;
+                     const availableWidth=Math.max(1,windowWidth-space.xl);
+                     const gutter=space.md;
                      const cellWidth=grid?(availableWidth-gutter)/2:availableWidth;
                      // Each label has its own masonry columns. Never reuse All Maps custom
                      // column assignments for a filtered label.
@@ -2195,30 +2512,32 @@ return (
                      return <View style={{height:Math.max(0,chunkHeight),width:'100%',position:'relative'}}>
                       {positions.map(({n,column,top})=>{
                     const card=cardAppearance(n.id);
+                    const searchMatch=searchMatches.get(n.id);
                     return (
                     <LibraryGestureCard key={n.id}
                       position={{top:dragOrigin?.id===n.id&&dragOrigin.chunk===chunkIndex?dragOrigin.top:top,left:dragOrigin?.id===n.id&&dragOrigin.chunk===chunkIndex?dragOrigin.left:column*(cellWidth+gutter),width:cellWidth}}
+                      frozen={dragOrigin?.id===n.id} settleRevision={settleRevision} scrollPosition={libraryScrollPosition} dropTarget={dropTarget===n.id}
                       onMeasure={height=>recordCardHeight(n.id,height)} canSwipe={!showArchive&&selected.length===0} canDrag={librarySort==='custom'&&!showArchive&&(selected.length===0||(selected.length===1&&selected.includes(n.id)))}
                       registerRef={view=>{libraryCardRefs.current[n.id]=view;}}
                       onArchive={()=>archiveOne(n.id,true)}
                       onSelect={()=>setSelected(v=>v.includes(n.id)?v:[...v,n.id])}
-                      onDragStart={()=>{dragSession.current++;pendingDrop.current=null;lastDragTarget.current=null;setSelected([]);setSelectionMenu(false);setDragOrigin({id:n.id,top,left:column*(cellWidth+gutter),chunk:chunkIndex});}}
+                      onDragStart={()=>{dragSession.current++;pendingDrop.current=null;lastDragTarget.current=null;setDropTarget(null);reorderStart.current={id:n.id,order:shown.map(note=>note.id).join('|'),column};setSelected([]);setSelectionMenu(false);setDragOrigin({id:n.id,top,left:column*(cellWidth+gutter),chunk:chunkIndex});}}
                       onDragMove={(dx,dy)=>{
                         reorderCard(n.id,dx,dy);
                         libraryCardRefs.current[n.id]?.measureInWindow((_x,y,_w,h)=>{
                           const fingerY=y+dy+h/2;
-                          if(fingerY>H-135)libraryListRef.current?.scrollToOffset({offset:libraryScrollOffset.current+24,animated:true});
+                          if(fingerY>windowHeight-135)libraryListRef.current?.scrollToOffset({offset:libraryScrollOffset.current+24,animated:true});
                           else if(fingerY<130)libraryListRef.current?.scrollToOffset({offset:Math.max(0,libraryScrollOffset.current-24),animated:true});
                         });
                       }}
                       onDrop={(dx,dy)=>reorderCard(n.id,dx,dy,true)}
-                      onDragCancel={finishDrag}>
+                      onDragCancel={()=>finishDrag()}>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`${n.title||'Untitled map'}${mapPrefs.pinned.includes(n.id)?', pinned':''}${selected.includes(n.id)?', selected':''}`}
                       accessibilityHint={showArchive?'Tap to open; long press to select':
                         librarySort==='custom'?'Tap to open; long press to select or drag to reorder; swipe to archive':'Tap to open; long press to select; swipe to archive'}
-                      style={[styles.listRow,{backgroundColor:card.backgroundColor,borderColor:selected.includes(n.id)?(selectionMenu?palette.accent:palette.tertiaryInk):palette.border,borderWidth:selected.includes(n.id)?3:1},mapPrefs.viewMode==='grid'&&{width:'100%',alignItems:'stretch',flexDirection:'column',padding:10}]}
+                      style={[styles.listRow,{backgroundColor:card.backgroundColor,borderColor:selected.includes(n.id)?palette.tertiaryInk:palette.border,borderWidth:selected.includes(n.id)?3:1},mapPrefs.viewMode==='grid'&&{width:'100%',alignItems:'stretch',flexDirection:'column',padding:10}]}
                       onPress={()=>{
                         if(selected.length){
                           setSelected(v=>
@@ -2228,9 +2547,9 @@ return (
                           );
                         }else{
                           setFocused(n.id);
-                          tx.value=withTiming(0);
-                          ty.value=withTiming(0);
-                          scale.value=withTiming(preferredFit*1.1);
+                          tx.value=animateMap(0);
+                          ty.value=animateMap(0);
+                          scale.value=animateMap(preferredFit*1.1);
                           setMenu(false);
                           setSidebar(false);
                         }
@@ -2246,19 +2565,22 @@ return (
                       <View style={{flex:1,width:'100%'}}>
                         <Text style={[styles.listTitle,{color:card.color,paddingRight:mapPrefs.pinned.includes(n.id)?80:43}]} numberOfLines={2}>{n.title||'Untitled map'}</Text>
                         {mapPrefs.viewMode==='grid'&&mapPreview(n)}
+                        {searchMatch&&<Text numberOfLines={2} style={{color:card.color,fontSize:12,marginTop:5}}>
+                          {searchMatch.id===n.id?'Match in this map':`Match in ${searchMatch.title||'Untitled note'}`}
+                        </Text>}
                          {labelIds(n).length>0&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:5,marginTop:7}}>
                          {labelIds(n).map(labelId=>{const name=folders.find(f=>f.id===labelId)?.name;return name?<View key={labelId} style={{...card.chip,borderWidth:1,borderRadius:8,paddingVertical:4,paddingHorizontal:9}}><Text style={{color:card.chip.color,fontSize:11}}>{name}</Text></View>:null;})}
                        </View>}
  
                       </View>
 
-                      {selected.length===0&&<Pressable accessibilityRole="button" accessibilityLabel={'More actions for '+(n.title||'Untitled map')} onPress={event=>{
+                      {selected.length===0&&<OrbitPressable palette={palette} ref={view=>{cardMenuTriggers.current[n.id]=view;}}
+                        accessibilityRole="button" accessibilityLabel={'More actions for '+(n.title||'Untitled map')} onPress={event=>{
                         event.stopPropagation();
-                        setCardMenuPosition({top:Math.max(64,Math.min(H-345,event.nativeEvent.pageY+7)),left:Math.max(8,Math.min(W-185,event.nativeEvent.pageX-162))});
                         setCardMenuId(n.id);
                       }} style={{position:'absolute',right:5,top:4,width:37,height:37,alignItems:'center',justifyContent:'center',zIndex:4}}>
                         <MaterialIcon name="⋮" color={card.color}/>
-                      </Pressable>}
+                      </OrbitPressable>}
                       {selected.length===0&&mapPrefs.pinned.includes(n.id)&&
                         <Pressable accessibilityRole="button" accessibilityLabel="Unpin map" onPress={()=>setMapPrefs(p=>({...p,pinned:p.pinned.filter(x=>x!==n.id)}))}
                           hitSlop={8} style={{position:'absolute',right:47,top:7,width:34,height:34,alignItems:'center',justifyContent:'center',zIndex:2}}>
@@ -2276,10 +2598,9 @@ return (
 
                   {shown.length===0&&!showArchive&&!showEmptyLabel&&(
                     <View style={{position:'absolute',left:0,right:0,top:44,alignItems:'center',paddingVertical:48,paddingHorizontal:20,gap:12}}>
-                      <MaterialIcon name="label" color={palette.muted}/>
+                      <MaterialIcon name={librarySearch.trim()?'search':'label'} color={palette.muted}/>
                       <Text style={[styles.listTitle,{textAlign:'center',color:palette.text,fontWeight:'600'}]}>{librarySearch.trim()?'No matching maps':'Your library is ready'}</Text>
-                      <Text style={[styles.muted,{color:palette.muted,textAlign:'center'}]}>{librarySearch.trim()?'No maps match this search. Try different words or clear the search.':'Create your first map to start building your notes.'}</Text>
-                      {librarySearch.trim()?<Button label="Clear search" onPress={clearLibrarySearch}/>:<Button label="Create map" primary onPress={newMap}/>}
+                      <Text style={[styles.muted,{color:palette.muted,textAlign:'center'}]}>{librarySearch.trim()?'Try a different term or clear the search.':'Create your first map to start building your notes.'}</Text>
                     </View>
                   )}
                 </View>
@@ -2299,7 +2620,7 @@ return (
               <Text style={{fontSize:32,color:sidebar?palette.onAccent:palette.onTertiary}}>+</Text>
             </Pressable>}
           {deletionUndo&&(
-            <SwipeUndoNotice message={deletionUndo.kind==='branch'?'Branch deleted':'Moved to Deleted'} onUndo={undoDeletion} onDismiss={clearUndoNotification} bottom={archiveUndoIds.length?150:90}/>
+            <SwipeUndoNotice message={deletionUndo.kind==='branch'?'Branch deleted':deletionUndo.ids.length===1?'Map deleted':`${deletionUndo.ids.length} maps deleted`} onUndo={undoDeletion} onDismiss={clearUndoNotification} bottom={archiveUndoIds.length?150:90}/>
           )}
           {archiveUndoIds.length>0&&(
             <SwipeUndoNotice message={archiveUndoIds.length===1?'Map archived':archiveUndoIds.length+' maps archived'} onUndo={undoArchive} onDismiss={()=>setArchiveUndoIds([])}/>
@@ -2309,10 +2630,14 @@ return (
         <Modal visible={retentionNotice} transparent animationType="fade" onRequestClose={()=>{setRetentionNotice(false);setMapPrefs(p=>({...p,trashRetentionWarningSeen:true}));}}>
           <View style={{flex:1,justifyContent:'center',padding:24,backgroundColor:'rgba(0,0,0,0.55)'}}>
             <View style={{backgroundColor:palette.surface,padding:22,borderRadius:24,gap:16}}>
-              <Text style={[styles.section,{color:palette.text}]}>Deleted policy update</Text>
-              <Text style={{color:palette.text}}>Deleted notes will be kept for seven days. Existing deleted notes older than seven days may be removed permanently after you activate the policy. Review and restore important notes first.</Text>
+              <Text style={[styles.section,{color:palette.text}]}>Deleted items</Text>
+              <Text style={{color:palette.text}}>When seven-day retention is active, maps in Deleted are removed after 7 days.</Text>
+              <View style={{backgroundColor:palette.control,borderRadius:14,padding:12,gap:4}}>
+                <Text style={{color:palette.error,fontWeight:'600'}}>Review before activating</Text>
+                <Text style={{color:palette.muted}}>Older items may be removed immediately after you activate retention.</Text>
+              </View>
               <Button label="Review Deleted" tertiary onPress={()=>{setRetentionNotice(false);setMapPrefs(p=>({...p,trashRetentionWarningSeen:true}));setShowTrash(true);setShowArchive(false);setMenu(true);}}/>
-              <Button label="Later — keep existing items" onPress={()=>{setRetentionNotice(false);setMapPrefs(p=>({...p,trashRetentionWarningSeen:true}));}}/>
+              <Button label="Keep existing items" onPress={()=>{setRetentionNotice(false);setMapPrefs(p=>({...p,trashRetentionWarningSeen:true}));}}/>
             </View>
           </View>
         </Modal>
@@ -2320,7 +2645,7 @@ return (
           <View style={{flex:1,justifyContent:'center',alignItems:'center',paddingHorizontal:24,backgroundColor:'rgba(0,0,0,0.48)'}}>
             <Pressable accessibilityLabel="Dismiss color palette" onPress={()=>setColorTarget(null)} style={StyleSheet.absoluteFill}/>
             <View style={{width:'100%',maxWidth:380,borderRadius:28,padding:22,gap:18,backgroundColor:palette.surface,elevation:14}}>
-              <Text style={{fontSize:20,fontWeight:'600',color:palette.text}}>Note colour</Text>
+              <Text style={{fontSize:20,fontWeight:'600',color:palette.text}}>{colorTarget==='cards'?'Map card colour':colorTarget==='node'?'Node colour':'Note colour'}</Text>
               <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-around',gap:14}}>
                 {CARD_PALETTE.map((color,index)=>{
                   const targets=colorTarget==='cards'?selected:colorTarget==='node'?[focused]:[reader||''];
@@ -2343,10 +2668,15 @@ return (
     </GestureHandlerRootView>
   </SafeAreaProvider>
   </PaletteContext.Provider>
+  </OrbitAccessibilityContext.Provider>
 );
 }
 
 const styles=StyleSheet.create({
+  actionRow:{minHeight:touchTarget,flexDirection:'row',alignItems:'center',gap:space.sm,paddingHorizontal:space.md,borderRadius:shape.control},
+  iconSlot:{width:24,alignItems:'center',justifyContent:'center'},
+  archiveHint:{borderRadius:shape.card,flexDirection:'row',alignItems:'center',gap:space.sm,paddingHorizontal:space.lg},
+  dropOutline:{borderWidth:2,borderRadius:shape.card},
   bottomSheet:{
     position:'absolute',
     bottom:10,
@@ -2366,6 +2696,7 @@ const styles=StyleSheet.create({
     flex:1,
     backgroundColor:'#fff8f5'
   },
+  menuTitle:{...type.supporting,fontWeight:'600',paddingHorizontal:space.md,paddingTop:space.sm,paddingBottom:space.xs},
   header:{
     minHeight:60,
     paddingHorizontal:16,
@@ -2379,11 +2710,11 @@ const styles=StyleSheet.create({
     color:'#362722'
   },
   button:{
-    borderRadius:12,
+    borderRadius:shape.control,
     backgroundColor:'#e2e8f0',
-    paddingVertical:12,
-    paddingHorizontal:14,
-    minHeight:48,
+    paddingVertical:space.md,
+    paddingHorizontal:space.lg,
+    minHeight:touchTarget,
     justifyContent:'center'
   },
   buttonText:{
@@ -2415,17 +2746,12 @@ const styles=StyleSheet.create({
   popup:{
     position:'absolute',
     top:65,
-    right:10,
+    right:space.md,
     zIndex:30,
-    elevation:15,
-    backgroundColor:'white',
-    padding:12,
-    borderRadius:16,
-    gap:8,
-    minWidth:152,
-    maxWidth:208,
-    borderWidth:1,
-    borderColor:'#cbd5e1'
+    elevation:elevation.menu,
+    padding:space.sm,
+    borderRadius:shape.card,
+    borderWidth:1
   },
   sidebar:{
     position:'absolute',

@@ -77,24 +77,24 @@ check(
 );
 
 check(
-  app.includes('withTiming(-scale.value*(point.x*Math.cos(angle)-point.y*Math.sin(angle))'),
+  app.includes('animateMap(-scale.value*(point.x*Math.cos(angle)-point.y*Math.sin(angle))'),
   'Focus navigation must preserve zoom while moving horizontally'
 );
 
 check(
-  app.includes('withTiming(-scale.value*(point.x*Math.sin(angle)+point.y*Math.cos(angle))'),
+  app.includes('animateMap(-scale.value*(point.x*Math.sin(angle)+point.y*Math.cos(angle))'),
   'Focus navigation must preserve zoom while moving vertically'
 );
 
 check(
   app.includes('},[canvasW,canvasH]);') &&
   !app.includes('[menu,focused,preferredFit]') &&
-  app.includes('useEffect(()=>{if(!menu)scale.value=withTiming(zoomBaseline,{duration:300});},[menu]);'),
+  app.includes('useEffect(()=>{if(!menu)scale.value=animateMap(zoomBaseline,300);},[menu]);'),
   'Zoom reference must not change when nodes or focus change'
 );
 
 check(
-  app.includes('scale.value=withTiming(fit.scale*1.1)'),
+  app.includes('scale.value=animateMap(fit.scale*1.1)'),
   'Manual Fit must still update zoom'
 );
 
@@ -105,13 +105,13 @@ check(
 );
 
 check(
-  app.includes('tx.value=withTiming(-scale.value*(focusPoint?.x||0))') &&
-  app.includes('ty.value=withTiming(-scale.value*(focusPoint?.y||0))'),
+  app.includes('tx.value=animateMap(-scale.value*(focusPoint?.x||0))') &&
+  app.includes('ty.value=animateMap(-scale.value*(focusPoint?.y||0))'),
   'Recenter must not override the current zoom'
 );
 
 check(
-  app.includes('duration:560'),
+  app.includes('point.y*Math.cos(angle)),560)'),
   'Missing configured focus transition'
 );
 
@@ -142,7 +142,7 @@ check(
   'Ambiguous map action symbols must not return to the header'
 );
 check(
-  app.includes('scale.value=withTiming(fit.scale*1.1)') &&
+  app.includes('scale.value=animateMap(fit.scale*1.1)') &&
   app.includes('Gesture.Simultaneous(pan,pinch,rotate)')&&app.includes('runOnJS(updateChildRotation)(branchId,delta)'),
   'Stage 3 must preserve Fit and gesture behavior'
 );
@@ -156,7 +156,7 @@ for (const marker of [
   'styles.editorLabel',
   'No notes in Deleted',
   'No maps in this label',
-  'No maps match this search.'
+  'No matching maps'
 ]) {
   check(app.includes(marker), `Missing approved UX-06 change: ${marker}`);
 }
@@ -174,7 +174,7 @@ for (const marker of [
   "mapPrefs.viewMode==='grid'&&mapPreview(n)",
   'Change selected card colors',
   "Filter '+item.name", 'Create new map',
-  'FadeInLeft.duration(220)', "No maps in this label",
+  '<OrbitDrawer open={sidebar}', "No maps in this label",
   'parseRichLine(line)', 'label="bullets" disabled={!editorReady} active={editorFormats.bullets} accessibilityLabel="Bulleted list"',
   "onRequestClose={cancelReader}", 'label="palette" accessibilityLabel="Note color"'
 ]) check(app.includes(marker), `Missing approved Keep redesign wiring: ${marker}`);
@@ -215,7 +215,7 @@ for(const marker of [
   'height:150,marginHorizontal:12',
   'accessibilityLabel="Settings"',
   'Rename label',
-  'Delete label?',
+  'Delete this label?',
   'setFolders(fs=>fs.map',
   'onSaveCredential={async(value,kind)=>',
   'onSaveCredential={async(value,kind)=>',
@@ -246,8 +246,8 @@ console.log('PASS: Stage 4 new feature guards');
 check(app.includes("focused:notes.some(n=>n.id===focused)?focused:'root'"),'Persistence must not save a missing focused note');
 check(app.includes("const wholeMap=note.parentId==='root'")&&app.includes("kind:'branch',batch:result.batch,expiresAt:Date.now()+5000"), 'Branch deletion must use temporary Undo and preserve whole-map recovery');
 check(app.includes('setTimeout(clearUndoNotification,Math.max(0,deletionUndo.expiresAt-Date.now()))'), 'Undo notification must auto-dismiss after five seconds, including expired branch deadlines');
-check(app.includes('This map and its descendants can be restored from Deleted for seven days.')&&app.includes('They will not appear in Deleted.'), 'Deletion confirmation must distinguish maps from permanently deleted branches');
-check(app.includes('accessibilityLabel="Restore selected deleted maps"')&&app.includes("label={selectedTrash.length?'Delete forever':'Empty bin'}"), 'Deleted header selection and empty-bin controls must remain available');
+check(app.includes('will be deleted. You can restore it within 7 days.')&&app.includes('They will not appear in Deleted.'), 'Deletion confirmation must distinguish maps from permanently deleted branches');
+check(app.includes('accessibilityLabel="Restore selected deleted maps"')&&app.includes("label={selectedTrash.length?'Delete forever':'Empty Deleted'}"), 'Deleted header selection and Empty Deleted control must remain available');
 check(app.includes('label="clearFormat" disabled={!editorReady} accessibilityLabel="Remove formatting"')&&richEditor.includes("clear:'removeFormat'"), 'Remove formatting must be available in the local rich editor');
 check(app.includes('accessibilityLabel="Edit labels"')&&app.includes('accessibilityLabel="Rename label"'), 'Label-management flow must support inline rename');
 check(app.includes('label="parentNote" accessibilityLabel="Go to parent note"')&&app.includes('label="centerFocus" accessibilityLabel="Center focused note"'), 'Map quick actions must use accessible vector icons');
@@ -263,7 +263,7 @@ for(const marker of [
   'onFormatStateChange={state=>setEditorFormats(previous=>({...previous,...state}))}', "CARD_PALETTE.map((color,index)=>"
 ]) check(app.includes(marker),'Missing approved REF visual/interaction guard: '+marker);
 check(app.includes('accessibilityState={{selected:chosen}}'),'Selected palette swatch must have visible and accessible state');
-check(app.includes('backgroundColor:all?palette.accent'),'Label checkboxes must show multi-selection state');
+check(app.includes('backgroundColor:all||some?palette.accent'),'Label checkboxes must show multi-selection state');
 check(!app.includes("selected.includes(n.id)?'☑':'☐'"),'Map cards must not reintroduce selection checkboxes');
 for(const marker of [
   "selected.length+' maps selected'",
@@ -401,7 +401,7 @@ console.log('PASS: PDF export module and large-map bounds');
 
 const librarySearch=read('librarySearch.ts');
 const richMarkup=read('richTextMarkup.ts');
-check(app.includes('matchesMapQuery(n,notebookChildren,query)')&&librarySearch.includes('while(pending.length)'), 'Search must traverse all descendant note titles and bodies');
+check(app.includes('findMapQueryMatch(n,notebookChildren,query)')&&librarySearch.includes('while(pending.length)'), 'Search must traverse all descendant note titles and bodies');
 check(
   app.includes('(!showLibrarySearch||!librarySearching)&&<IconButton') &&
   app.includes('accessibilityLabel="Exit search" onPress={closeLibrarySearch}') &&
@@ -439,7 +439,7 @@ check(
 );
 check(app.includes('accessibilityLabel="New label name"')&&app.includes("setLabelManager(true)"), 'Label creation must share inline editing');
 check(app.includes("colorTarget==='node'")&&!app.includes('Custom hex color')&&app.includes('accessibilityLabel="Dismiss color palette"'), 'Palettes use presets only and dismiss outside');
-check(app.includes("accessibilityLabel={'More actions for '")&&app.includes("setCardMenuPosition({top:")&&app.includes("cardMenuId&&<View"), 'Library and Archive cards require anchored overflow menus');
+check(app.includes("accessibilityLabel={'More actions for '")&&app.includes("cardMenuTriggers.current[n.id]=view")&&app.includes("cardMenuId&&<OrbitPopover")&&read("OrbitPopover.tsx").includes("anchor.measureInWindow"), 'Library and Archive cards require anchored overflow menus');
 check(app.includes("setCardMenuId(null)")&&app.includes("setSelected([cardMenuId!])"), 'Card menu must dismiss safely while supporting labels and color actions');
 check(app.includes('accessibilityLabel="Text formatting"')&&app.includes('accessibilityLabel="Close formatting toolbar"'), 'Formatting controls must use a persistent popover');
 check(richEditor.includes('flatMap(block)')&&richEditor.includes("clear:'removeFormat'"), 'Rich editor must serialize nested lists and support clear formatting');
@@ -523,11 +523,13 @@ console.log('PASS: RC branch-only permanent deletion, deadline, matching Undo an
 check(app.includes("const LibraryGestureCard=")&&app.includes('onArchive={()=>archiveOne(n.id,true)}')&&app.includes("Math.abs(e.translationX)>cardWidth.value*0.65"),'Library cards must support a deliberate swipe-to-archive threshold');
 check(app.includes("const reorderCard=")&&app.includes("measureInWindow")&&app.includes("customOrder:next"),'Custom drag reordering must persist in map preferences');
 check(app.includes("['custom','created','modified','title']")&&app.includes('toggleLibraryDirection')&&app.includes("sortDirection==='asc'"),'Keep sort sheet must support Custom and both directions');
-check(app.includes('const SwipeUndoNotice=')&&app.includes('runOnJS(onDismiss)()')&&app.includes('Math.abs(e.translationX)>90')&&app.includes('e.translationX>0?W+50:-W-50'),'Every Undo popup uses shared right-only swipe animation');
+check(app.includes('const SwipeUndoNotice=')&&app.includes('if(reducedMotion)runOnJS(onDismiss)()')&&app.includes('Math.abs(e.translationX)<=90')&&app.includes('e.translationX>0?W+50:-W-50'),'Undo should keep its swipe threshold and dismiss immediately with reduced motion');
+check(app.includes('reducedMotion?target:withTiming(target')&&app.includes('if(reducedMotion||Math.abs(distance)<0.015){commitBranchMotion();return;}')&&app.includes('active.angle+=delta'),
+ 'Reduced motion must skip animated camera travel and branch coast while preserving direct dragging');
 check(app.includes("onDragMove={(dx,dy)=>{")&&app.includes("setDragOrigin({id:n.id,top,left:column*(cellWidth+gutter),chunk:chunkIndex})"),'Custom reorder must update while dragging and allow selection');
 console.log('PASS: Keep sort, drag, swipe archive and Undo gesture guards');
 
-check(app.includes("const mapCount=ids.length")&&app.includes("Move ${mapCount} map${mapCount===1?'':'s'} to Deleted?"),
+check(app.includes("const mapCount=ids.length")&&app.includes("${mapCount} maps will be deleted."),
  'Multi-map deletion confirmation must count selected maps, not descendant notes');
 check(app.includes("splitDeletedMaps([result.batch])")&&app.includes("kind:'maps',ids:deletedMaps.map(batch=>batch.id)"),
  'Multi-map deletion must create separate per-map records with one Undo action');
@@ -548,15 +550,15 @@ console.log('PASS: independent deleted maps, grouped recovery compatibility, and
 
 check(!exp.includes('fill="#f8fafc"')&&!exp.includes('<rect x="${minX}"')&&exp.includes('${edges}${circles}'),
  'All PDF export pages must have a white page background without a blue diagram rectangle');
-check(app.includes('LinearTransition.duration(480)')&&app.includes('strongest.overlap>=0.70')&&app.includes('customOrder:next,customColumns:cols'),
- 'Custom cards should move only after entering a new card and animate neighboring moves slowly');
+check(app.includes('x.value=withSpring(left')&&app.includes('cancelAnimation(x);cancelAnimation(y)')&&app.includes('awaitingDrop.value=true')&&app.includes('strongest.overlap>=0.70')&&app.includes('customOrder:next,customColumns:cols'),
+ 'Custom cards should move only after entering a new card and settle neighboring cards from their visible positions');
 check(app.includes('M9.1 12V4')&&app.includes('M14.9 12v8'),
  'Sorting glyph arrow shafts must stay compact');
 check(settingsUi.includes("centerSpark")&&settingsUi.includes("centerDot")&&settingsUi.includes('opacity={dark?0.30:0.19}'),
  'App Info motif must continue behind content in both light and dark modes');
 console.log('PASS: PDF background, Custom motion, sort icon, App Info regression checks');
 
-check(app.includes('const libraryToolbar=(')&&app.includes('ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}')&&app.includes('extraData={libraryCardHeights}'),
+check(app.includes('const libraryToolbar=(')&&/ListHeaderComponent=\{<View[^\n]*>\s*\{libraryToolbar\}/.test(app)&&app.includes('extraData={libraryCardHeights}'),
  'Library search and sidebar controls should scroll with the card content, and measured masonry cards should update the list');
 check(app.includes("position:{top:number;left:number;width:number}")&&app.includes("position={{top:dragOrigin?.id===n.id"),
  'Cards must keep their identity when transitioning between masonry columns');
@@ -572,7 +574,7 @@ check(app.includes('strongest.overlap>=0.70')&&app.includes('dragOrigin?.id===n.
  'Custom drag must use 70-percent card coverage and freeze its origin until release');
 check(app.includes('balancedLibraryPositions(chunk,libraryCardHeights,grid,activeColumns,showArchive||folderFilter?{}:(mapPrefs.customColumns||{}),shown.length===1)'),
  'Variable-height cards must use balanced masonry with stable prior column placement');
-check(app.includes("!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>")&&app.includes('ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}'),
+check(app.includes("!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>")&&/ListHeaderComponent=\{<View[^\n]*>\s*\{libraryToolbar\}/.test(app),
  'Multi-selection toolbar must be fixed while regular Library toolbar scrolls');
 check(app.includes("customOrder:[...new Set([...(p.customOrder||[]),...shown.map(n=>n.id),newId])]"),
  'New maps must append to Custom order without reshuffling existing maps');
@@ -596,7 +598,7 @@ check(iconPaths.includes("'expandBranch':'M7 9l5-5")&&iconPaths.includes("'colla
  'Approved inward and outward chevrons must distinguish branch states');
 check(iconPaths.includes("'miniMapIcon':'M12 8v4")&&app.includes("if(name==='miniMapIcon')return <Svg"),
  'The mini-map icon must display the selected network graph');
-check(app.includes('Icon Guide')&&app.includes("['Fit','Fit map'")&&app.includes("['miniMapIcon','Mini-map'")&&app.includes("['parentNote','Preceding level'"),
+check(app.includes('Icon Guide')&&app.includes("['Fit','Fit map'")&&app.includes("['miniMapIcon','Map overview'")&&app.includes("['parentNote','Preceding level'"),
  'Map Help must describe the same icons used in the map controls');
 check(app.includes('accessibilityLabel="Fit map to screen" onPress={fitCurrentMap}')&&
  app.includes('accessibilityLabel="Go to parent note" onPress={()=>{if(parent)moveTo(parent.id);}}')&&
@@ -615,7 +617,7 @@ check(keepTheme.includes('ORBIT_LIGHT_PRESETS')&&keepTheme.includes('ORBIT_DARK_
 check(app.includes('const hold=Gesture.LongPress().enabled(canDrag).minDuration(480).maxDistance(8)')&&
  app.includes('Gesture.Race(Gesture.Simultaneous(drag,hold),swipe)')&&
  app.includes("(showArchive||librarySort!=='custom')&&setSelected(v=>")&&
- app.includes('onDragStart={()=>{dragSession.current++;pendingDrop.current=null;lastDragTarget.current=null;setSelected([])'),
+ app.includes('onDragStart={()=>{dragSession.current++;pendingDrop.current=null;lastDragTarget.current=null;setDropTarget(null)'),
  'CUSTOM-07 stationary long press selects separately from card drag; drag never opens selection header');
 check(app.includes('const iconSize=compact?21:23')&&
  iconPaths.includes("'centerFocus':'M12 3a9 9")&&
@@ -632,7 +634,7 @@ check(themeTokens.includes('export const LEGACY_LIGHT=')&&themeTokens.includes("
 check(app.includes('appInfoPalette={appInfoPalette}')&&settingsUi.includes("const palette=page==='about'?appInfoPalette:appPalette;"),
  'App Info alone must retain the approved Option A visual colors');
 check(app.includes("!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>")&&
- app.includes('ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}')&&
+ /ListHeaderComponent=\{<View[^\n]*>\s*\{libraryToolbar\}/.test(app)&&
  !app.includes('ListHeaderComponent={selected.length>0?<View'),
  'Selected toolbar must stay fixed in safe-area flow without a spacer or drop shadow');
 check(app.includes("(showArchive||librarySort!=='custom')&&setSelected(v=>")&&
@@ -647,7 +649,7 @@ console.log('PASS: isolated App Info palette, compact fixed selection and Archiv
 check(app.includes('if(showArchive)return archives.get(b.id)!-archives.get(a.id)!;')&&app.includes('const archiveColumnRef=useRef<Record<string,number>>({});')&&
  app.includes('showArchive||folderFilter?{}:(mapPrefs.customColumns||{})'),
  'Archive displays newest archived maps first, with independent card placement');
-check(app.includes('ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}')&&
+check(/ListHeaderComponent=\{<View[^\n]*>\s*\{libraryToolbar\}/.test(app)&&
  app.includes("!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>")&&
  !app.includes('ListHeaderComponent={selected.length>0?null:libraryToolbar}'),
  'Selection toolbar overlays a fixed-height list header without shifting cards');
@@ -657,7 +659,7 @@ check(app.includes('<Svg width={116} height={116} viewBox="0 0 24 24" accessibil
 console.log('PASS: Archive chronological ordering, stable selection header and updated empty artwork');
 
 check(app.includes("!showTrash&&selected.length>0&&<View style={{position:'absolute',top:Math.max(StatusBar.currentHeight||24,24),left:0,right:0,zIndex:12,backgroundColor:palette.background}}>{libraryToolbar}</View>")&&
- app.includes("ListHeaderComponent={<View style={{opacity:selected.length>0?0:1}}>{libraryToolbar}</View>}")&&
+ /ListHeaderComponent=\{<View[^\n]*>\s*\{libraryToolbar\}/.test(app)&&
  !app.includes("top:0,left:0,right:0,zIndex:12,backgroundColor:palette.background"),
  'Selection toolbar must clear status bar in All Maps, Labels and Archive without changing header height');
 console.log('PASS: selected header safe-area offset retained across library views');
@@ -674,3 +676,12 @@ console.log('PASS: independent label placement and separator-free label manageme
 
 check(!app.includes('label="Export PDF"')&&!app.includes('onAccessibilityAction='),'Export entry points and map gestures must match the approved UI');
 check(app.includes("justifyContent:trash.length===1?'flex-start':'space-between'"),'A single Deleted map aligns with the left column');
+
+const labelEditor=app.slice(app.indexOf('visible={labelManager}'));
+const editRows=labelEditor.slice(labelEditor.indexOf('{folders.map(item=>('),labelEditor.indexOf('</Modal>'));
+const deleteLabelIndex=editRows.indexOf("accessibilityLabel={'Delete label '+item.name}");
+check(deleteLabelIndex>=0&&deleteLabelIndex<editRows.indexOf('accessibilityLabel="Rename label"')
+  && editRows.split("accessibilityLabel={'Delete label '+item.name}").length===2,
+  'Only the active label row shows Delete, to the left of its rename field');
+check(!app.includes('<Button label="Clear search"')&&!app.includes('<Button label="Create map"')&&app.includes('label="×" accessibilityLabel="Clear search"'),
+  'Empty states use only the search toolbar clear control and the floating Create map control');
