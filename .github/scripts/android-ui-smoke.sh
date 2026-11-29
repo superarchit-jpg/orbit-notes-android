@@ -26,7 +26,7 @@ for attempt in $(seq 1 25); do
     sleep 2
     continue
   fi
-  if grep -q 'Create map' /tmp/orbit-ui.xml 2>/dev/null; then
+  if grep -q 'content-desc="Create new map"' /tmp/orbit-ui.xml 2>/dev/null; then
     FOUND=1
     break
   fi
@@ -115,7 +115,8 @@ ui_element 'Done' tap
 ui_element 'Back to library' tap
 ui_element 'More actions for OrbitSmokeMap' tap
 ui_element 'Delete' tap
-ui_element 'Move' tap
+ui_element 'Delete map?'
+ui_element 'Delete' tap
 ui_element 'Open sidebar' tap
 ui_element 'Deleted' tap
 ui_element 'Open deleted map OrbitSmokeMap' tap
